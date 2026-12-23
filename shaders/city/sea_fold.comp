@@ -1,0 +1,6 @@
+#version 460
+// After the FFT: slopes and height, and their second moments, whose mip levels tell how rough the unresolved rest is.
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform PC { int src, a, b; } pc;
+void main() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); vec4 v = imageLoad(I2[pc.src], p); imageStore(I2[pc.a], p, vec4(v.xyz, 0)); imageStore(I2[pc.b], p, vec4(v.x * v.x, v.y * v.y, v.x * v.y, v.z * v.z)); }

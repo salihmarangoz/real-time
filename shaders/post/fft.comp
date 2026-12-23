@@ -1,0 +1,23 @@
+#version 460
+// One pass of a 2D FFT over an rgba16f/rgba32f image that holds two complex signals (xy, zw).
+// Radix-2 Stockham in shared memory; axis 0: rows, axis 1: columns.
+#include "bindless.glsl"
+layout(local_size_x = 256) in;
+layout(push_constant) uniform PC { int src, dst, axis, n, inverse, lines; } pc;
+shared vec4 buf[2048];
+vec4 mulT(vec4 a, vec2 w) { return vec4(a.x * w.x - a.y * w.y, a.x * w.y + a.y * w.x, a.z * w.x - a.w * w.y, a.z * w.y + a.w * w.x); }
+void main() {
+  uint line = gl_WorkGroupID.x, id = gl_LocalInvocationID.x; int n = pc.n, half_ = n / 2;
+  for (uint i = id; i < n; i += 256) { ivec2 p = pc.axis == 0 ? ivec2(i, line) : ivec2(line, i);
+    // bit reversal, then in-place decimation in time
+    uint r = bitfieldReverse(i) >> (32 - findMSB(uint(n))); buf[r] = imageLoad(I2[pc.src], p); }
+  barrier();
+  float sgn = pc.inverse != 0 ? 1. : -1.;
+  for (int len = 1; len < n; len <<= 1) {
+    for (uint b = id; b < half_; b += 256) {
+      uint k = b & (len - 1), i = ((b - k) << 1) + k, j = i + len; float a = sgn * PI * float(k) / float(len); vec4 u = buf[i], v = mulT(buf[j], vec2(cos(a), sin(a))); buf[i] = u + v; buf[j] = u - v; }
+    barrier();
+  }
+  float s = pc.inverse != 0 ? 1. / float(n) : 1.;
+  for (uint i = id; i < n; i += 256) { ivec2 p = pc.axis == 0 ? ivec2(i, line) : ivec2(line, i); imageStore(I2[pc.dst], p, buf[i] * s); }
+}

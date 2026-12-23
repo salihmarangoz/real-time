@@ -1,0 +1,13 @@
+#version 460
+// Polar shadow map of a stroke (see hStar in scene.glsl): every texel bisects for the lowest channel height it can see.
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(push_constant, scalar) uniform PC { vec3 p; float top, R; int tlas, dst; } pc;
+bool seen(vec3 a, vec3 b) { vec3 d = b - a; rayQueryEXT q; rayQueryInitializeEXT(q, AS[pc.tlas], gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, 1, a, .5, d / length(d), length(d) - 2.); rayQueryProceedEXT(q); return rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT; }
+void main() {
+  ivec3 c = ivec3(gl_GlobalInvocationID), n = imageSize(I3[pc.dst]); if (any(greaterThanEqual(c, n))) return; vec3 u = (vec3(c) + vec3(.5, .5, 0)) / vec3(n.x, n.y, n.z - 1);
+  float phi = u.x * TAU, r = pc.R * u.y * u.y, y = 1281. * u.z * u.z; vec3 X = vec3(pc.p.x + r * cos(phi), 900., pc.p.z + r * sin(phi));
+  rayQueryEXT q; rayQueryInitializeEXT(q, AS[pc.tlas], gl_RayFlagsOpaqueEXT, 1, X, 0, vec3(0, -1, 0), 900.); rayQueryProceedEXT(q); float g = rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT ? 900. - rayQueryGetIntersectionTEXT(q, true) : 0.;
+  X.y = max(y, g + 1.); float lo = 0, hi = pc.top; if (seen(X, vec3(pc.p.x, 1., pc.p.z))) hi = 0; else for (int i = 0; i < 10; i++) { float m = .5 * (lo + hi); if (seen(X, vec3(pc.p.x, m, pc.p.z))) hi = m; else lo = m; }
+  imageStore(I3[pc.dst], c, vec4(hi));
+}

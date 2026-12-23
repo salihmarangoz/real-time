@@ -1,0 +1,16 @@
+#version 460
+// How much of a stroke's light gets to every place of the vapour without a collision, once while loading, for the storm and the channel stand
+// still: the shadow of one billow in the next. A mean over the channel, weighted by the light its pieces send there. Square root, for 8 bits
+#include "bindless.glsl"
+#include "light.glsl"
+#include "sky/bolt.glsl"
+#include "sky/vapour.glsl"
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(push_constant, scalar) uniform PC { VapourBuf v; BoltSegs seg; int dst, z0; ivec3 n; } pc;
+void main() {
+  VP = pc.v; ivec3 c = ivec3(gl_GlobalInvocationID) + ivec3(0, 0, pc.z0); if (any(greaterThanEqual(c, pc.n))) return; float cell = VP.cell * float(VP.n.x) / float(pc.n.x); vec3 p = VP.lo + (vec3(c) + .5) * cell; float got = 0, all_ = 1e-12; if (bulk(p, 100.) <= 0) return;      // clear air shows no light
+  for (int k = 0; k < SKY_AIR + SKY_IN; k++) {               // from places up to 35 m beside it, for a straight line would throw straight shadows
+    BoltSeg a = pc.seg.s[k]; if (a.wa <= 0) continue; float g = float(k) * 2.4, R = 35 * sqrt((float(k * 7 % 16) + .5) / 16); vec3 q = mix(a.a, a.b, .5) + vec3(cos(g) * R, 0, sin(g) * R) - p; float l = length(q), e = a.wa * distance(a.a, a.b) / max(l * l, 900.), tau = 0; int N = clamp(int(l / 30), 4, 44); float ds = l / float(N);
+    for (int i = 0; i < N; i++) tau += bulk(p + q * ((float(i) + .5) / float(N)), ds); got += e * exp(-tau * THICK * ds); all_ += e; }
+  imageStore(I3[pc.dst], c, vec4(sqrt(got / all_)));
+}

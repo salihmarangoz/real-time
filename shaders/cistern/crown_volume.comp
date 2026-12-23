@@ -1,0 +1,23 @@
+#version 460
+// Sums of crown_light.comp -> texels of the light field: light times squared distance to the source (1 in free air) as shared exponent
+// texels, and in voxels twice as large the detour of that light and its spread, in millimetres. At level 0 a light 3 x 3 x 3 filter
+// takes the photons' last grain away, coarser levels are averages of 2^level voxels a side. The detour is smooth, and where there is
+// no light it is taken from wider and wider surroundings, so that it can be interpolated like any other number.
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer Sum { float v[]; };
+layout(push_constant, scalar) uniform PC { Sum sum; PU dst; vec3 L; float cell; vec3 lo; ivec3 dim; int level, mode; float floor_; } pc;          // mode 0: light, 1: detour
+uint rgb9e5(vec3 c) { c = clamp(c, vec3(0), vec3(65408)); float m = max(c.r, max(c.g, c.b)); if (m < 1e-6) return 0u; int e = max(-16, int(floor(log2(m)))) + 16; float d = exp2(float(e - 24)); if (int(floor(m / d + .5)) == 512) { d *= 2; e++; } uvec3 q = uvec3(floor(c / d + .5)); return q.r | q.g << 9 | q.b << 18 | uint(e) << 27; }
+vec3 rgb = vec3(0); vec2 path = vec2(0); float ws = 0;
+void take(ivec3 q, float w) { if (any(lessThan(q, ivec3(0))) || any(greaterThanEqual(q, pc.dim))) return; uint i = 5u * (uint(q.x) + uint(pc.dim.x) * (uint(q.y) + uint(pc.dim.y) * uint(q.z))); rgb += w * vec3(pc.sum.v[i], pc.sum.v[i + 1], pc.sum.v[i + 2]); path += w * vec2(pc.sum.v[i + 3], pc.sum.v[i + 4]); ws += w; }
+void main() {
+  ivec3 c = ivec3(gl_GlobalInvocationID), dim = pc.dim >> pc.level; if (any(greaterThanEqual(c, dim))) return; int n = 1 << pc.level; uint k = uint(c.x) + uint(dim.x) * (uint(c.y) + uint(dim.y) * uint(c.z));
+  if (pc.mode == 0) {
+    if (pc.level == 0) for (int k = 0; k < 27; k++) { ivec3 o = ivec3(k % 3, k / 3 % 3, k / 9) - 1; take(c + o, exp(-.9 * float(o.x * o.x + o.y * o.y + o.z * o.z))); }
+    else for (int z = 0; z < n; z++) for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) take(c * n + ivec3(x, y, z), 1);
+    vec3 r = pc.lo + (vec3(c) + .5) * pc.cell * n - pc.L; pc.dst.v[k] = rgb9e5(rgb * max(dot(r, r), sq(pc.cell * n)) / (pc.cell * pc.cell * pc.cell * ws));
+  } else {
+    for (int R = 1, step = 1; R <= 8; R *= 2, step = max(R / 2, 1)) { float s = .8 * R; for (int z = -R; z < R + n; z += step) for (int y = -R; y < R + n; y += step) for (int x = -R; x < R + n; x += step) { vec3 q = vec3(x, y, z) + .5 - .5 * n; take(c * n + ivec3(x, y, z), exp(-dot(q, q) / (2 * s * s)) + 1e-6); } if ((rgb.r + rgb.g + rgb.b) / ws > pc.floor_) break; }
+    float w = rgb.r + rgb.g + rgb.b; vec2 h = vec2(0); if (w > 0) { h.x = path.x / w; h.y = sqrt(max(path.y / w - h.x * h.x, 0.)); } pc.dst.v[k] = packHalf2x16(h * 1e3);
+  }
+}

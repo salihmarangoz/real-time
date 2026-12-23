@@ -1,0 +1,17 @@
+#version 460
+// Light that wanders about in a craft, per vertex, once per shot: the stroke stands still, only its strength changes. bounce: what comes by way of other
+// parts of the craft (foil lights its neighbours), for a stroke of 1; rest: what the sky sends, Earth, ring, stars and Moon, and what the craft makes of that.
+#include "witness.glsl"
+layout(local_size_x = 64) in;
+layout(push_constant, scalar) uniform PC { WitnessBuf b; PV3 from, to; uint first, count; int rays, pass_; } pc;      // from, to: two vectors a vertex; pass 0 finds nothing in from
+vec2 r2(uint i) { return fract(vec2(.5) + float(i) * vec2(.7548776662, .5698402910)); }
+void main() {
+  WB = pc.b; W = WB.w; uint k = pc.first + gl_GlobalInvocationID.x; if (k >= pc.first + pc.count) return; Vtx q = W.v.v[k]; vec3 n = unpackN(q.n), o = q.p + n * 2e-4, A = vec3(0), R = vec3(0); mat3 B = basis(n); float turn = hash1(k) ;
+  for (int i = 0; i < pc.rays; i++) {
+    vec2 u = fract(r2(i) + vec2(turn, hash1(k + 77777u))); float r = sqrt(u.x), a = TAU * u.y; vec3 d = B * vec3(r * cos(a), r * sin(a), sqrt(1 - u.x)); rayQueryEXT rq; rayQueryInitializeEXT(rq, AS[W.tlas], gl_RayFlagsOpaqueEXT, 255, o, 0, d, 1e4); rayQueryProceedEXT(rq);
+    if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT) { R += texcl(W.cube, CLAMP, d, 3.).rgb * PI; continue; }
+    uint tri = rayQueryGetIntersectionPrimitiveIndexEXT(rq, true); vec2 bc = rayQueryGetIntersectionBarycentricsEXT(rq, true); Hit h; surface(tri, bc, o, d, rayQueryGetIntersectionTEXT(rq, true), h); Mat m = W.mat.m[h.mat]; m.color = colorAt(m, h.uv); if (m.kind == MESH) { R += texcl(W.cube, CLAMP, d, 3.).rgb * PI; continue; }
+    vec3 c = m.kind == RETRO || m.kind == GLASS ? vec3(.3) : m.kind == CELLS ? m.color + .02 : m.color; float nl = dot(h.n, W.L); if (nl > 0 && dot(h.ng, W.L) > 0 && !blocked(lift(h), W.L)) A += c * (m.metal > .5 ? nl * .55 + PI * .45 * gloss(h.n, -d, W.L, max(sq(m.rough), .30), 0.) : nl);
+    if (pc.pass_ > 0) { uvec3 t = W.i.v[tri]; vec3 w = vec3(1 - bc.x - bc.y, bc); A += c * (pc.from.v[t.x * 2] * w.x + pc.from.v[t.y * 2] * w.y + pc.from.v[t.z * 2] * w.z); R += c * (pc.from.v[t.x * 2 + 1] * w.x + pc.from.v[t.y * 2 + 1] * w.y + pc.from.v[t.z * 2 + 1] * w.z); } }
+  pc.to.v[k * 2] = A / pc.rays; pc.to.v[k * 2 + 1] = R / pc.rays;
+}

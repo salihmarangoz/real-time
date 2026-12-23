@@ -1,0 +1,4 @@
+#version 460
+#define EDGE
+#define AA_SPREAD
+#include "laser_view.glsl"

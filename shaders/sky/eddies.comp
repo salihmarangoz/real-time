@@ -1,0 +1,28 @@
+#version 460
+// The small life of the storm's vapour, tileable, made once while loading. Step 0: a potential of eddies in five sizes; 1: its curl, a
+// flow without sources, each size as fast as turbulence has it (Kolmogorov); 2: four patterns that this flow has carried along, so that
+// they are drawn out into threads, sheets and curls like steam: x broad threads, y fine ones, z billows, w fine billows; all spread evenly over 0..1
+// % of a negative number is undefined in Vulkan and wrong here for all but powers of two: shift first
+#include "bindless.glsl"
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(push_constant) uniform PC { int src, dst, n, mode, z0; } pc;
+vec3 grad(ivec3 p, int per, int salt) { p = (p + 4 * per) % per; return normalize(hash3(p + salt * 131) * 2 - 1.0001); }
+float perlin(vec3 p, int per, int salt) {
+  p *= per; ivec3 i = ivec3(floor(p)); vec3 f = p - i, u = f * f * f * (f * (f * 6 - 15) + 10); float r = 0;
+  for (int k = 0; k < 8; k++) { ivec3 o = ivec3(k & 1, k >> 1 & 1, k >> 2); vec3 w = mix(1 - u, u, vec3(o)); r += w.x * w.y * w.z * dot(grad(i + o, per, salt), f - o); } return r;
+}
+float heads(vec3 p, int per, int salt) {                     // 1 on the crown of a billow, 0 in the creases
+  p *= per; ivec3 i = ivec3(floor(p)); vec3 f = p - i; float d = 9; for (int k = 0; k < 27; k++) { ivec3 o = ivec3(k % 3, k / 3 % 3, k / 9) - 1, c = (i + o + 4 * per) % per; vec3 q = vec3(o) + .1 + .8 * hash3(c + salt * 77) - f; d = min(d, dot(q, q)); } return 1 - min(d, 1.);
+}
+vec3 at(ivec3 c) { return texelFetch(T3[pc.src], (c + pc.n) % pc.n, 0).xyz; }
+vec3 carried(vec3 p, float far) { for (int i = 0; i < 20; i++) p -= tex3l(pc.src, REPEAT, p - .025 * far * tex3l(pc.src, REPEAT, p, 0).xyz, 0).xyz * (.05 * far); return p; }      // back to where the flow has brought this air from
+float even(float x, float mean, float dev) { return .5 + .5 * tanh((x - mean) / dev * .85); }
+void main() {
+  ivec3 c = ivec3(gl_GlobalInvocationID) + ivec3(0, 0, pc.z0); vec3 p = (vec3(c) + .5) / pc.n; if (c.z >= pc.n) return;
+  if (pc.mode == 0) { vec3 s = vec3(0); for (int o = 0; o < 5; o++) { int f = 2 << o; s += vec3(perlin(p, f, 31 + o), perlin(p, f, 41 + o), perlin(p, f, 51 + o)) * pow(float(f), -4. / 3.); } imageStore(I3[pc.dst], c, vec4(s, 0)); return; }
+  if (pc.mode == 1) { const ivec2 e = ivec2(1, 0); vec3 x = at(c + e.xyy) - at(c - e.xyy), y = at(c + e.yxy) - at(c - e.yxy), z = at(c + e.yyx) - at(c - e.yyx); imageStore(I3[pc.dst], c, vec4(vec3(y.z - z.y, z.x - x.z, x.y - y.x) * (.5 * pc.n), 0)); return; }
+  vec3 a = carried(p, .16), b = carried(p, .07), d = carried(p, .025); vec4 r;
+  r.x = even(perlin(a, 4, 1) + .5 * perlin(a, 9, 2) + .25 * perlin(b, 19, 3), 0, .26); r.y = even(perlin(b, 13, 4) + .5 * perlin(b, 27, 5) + .25 * perlin(d, 55, 6), 0, .26);
+  r.z = even(heads(d, 5, 7) * .52 + heads(d, 11, 8) * .28 + heads(d, 23, 9) * .20, .66, .13); r.w = even(heads(d, 17, 10) * .6 + heads(d, 37, 11) * .4, .66, .15);
+  imageStore(I3[pc.dst], c, clamp(r, 0., 1.));
+}

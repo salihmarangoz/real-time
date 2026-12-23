@@ -1,0 +1,18 @@
+#version 460
+// What a mote makes of the light that passes it, as a table over the distance from the lamp: light is brightest when it is new, then the
+// eye gets used to it and the mote cools down. Four kinds of motes, some go dark sooner than others. crest: the most of any kind over
+// ever longer pieces of the table, to pass by air without light.
+#include "scene.glsl"
+layout(local_size_x = 64) in;
+layout(push_constant, scalar) uniform PC { Wave wave; float reach, tail; int dst, src, crest[10]; } pc;       // src >= 0: make the crest
+shared float most[1024];
+void main() {
+  int id = int(gl_GlobalInvocationID.x);
+  if (pc.src < 0) {
+    int W = imageSize(I2[pc.dst]).x, x = id % W, k = id / W; if (k > 3) return; const float a = .12; float f = (float(x) + .5) / float(W) * pc.reach, b = pc.tail * float[4](.7, .9, 1.1, 1.4)[k];
+    vec3 F = waveF(pc.wave, f), G = waveF(pc.wave, f + a), e = (G - F) / a, past = .5 * (waveF(pc.wave, f + a + b * .35) - G) / (b * .35) + .5 * (waveF(pc.wave, f + a + b) - G) / b; float l0 = lum(e), l1 = max(l0 - lum(past), 0.);          // light that passed here before is farther out now
+    imageStore(I2[pc.dst], ivec2(x, k), vec4(l0 > 0 ? e * (l1 / l0) * mix(vec3(1.15, .62, .30), vec3(1), smoothstep(0., .5, l1 / l0)) : vec3(0), 0)); return; }
+  const int N = 512, STEP = 4096 / N; const uint me = gl_LocalInvocationIndex;          // one group makes all of it, each level out of the one below
+  for (uint i = me; i < N; i += 64) { float m = 0; for (int k = 0; k < 4; k++) for (int x = int(i) * STEP - 1; x <= int(i) * STEP + STEP; x++) m = max(m, lum(texelFetch(T2[pc.src], ivec2(clamp(x, 0, 4095), k), 0).rgb)); most[i] = m; imageStore(I2[pc.crest[0]], ivec2(i, 0), vec4(m)); }
+  uint from = 0u; for (int l = 1, n = N / 2; l < 10; l++, n /= 2) { barrier(); uint to = from + 2u * n; for (uint i = me; i < n; i += 64) { float m = max(most[from + 2u * i], most[from + 2u * i + 1u]); most[to + i] = m; imageStore(I2[pc.crest[l]], ivec2(i, 0), vec4(m)); } from = to; }
+}

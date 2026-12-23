@@ -1,0 +1,15 @@
+#version 460
+// Puts the wet air in front of the surfaces: its light, made at half size, chosen by depth, and the channels themselves.
+#include "scene.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { ParamBuf b; int hdr, span, near, far; } pc;
+vec3 lit(vec2 at, float z) {                                   // the mean of 3 x 3, bilinear: the offsets of the steps (rain.comp) cancel out, no hatching is left in the air
+  ivec2 R = textureSize(T2[pc.near], 0), i = ivec2(floor(at)) - 1; vec2 f = fract(at); vec4 s = vec4(0), wx = vec4(1 - f.x, 1, 1, f.x), wy = vec4(1 - f.y, 1, 1, f.y);
+  for (int k = 0; k < 16; k++) { ivec2 o = ivec2(k & 3, k >> 2), p = clamp(i + o, ivec2(0), R - 1); vec4 n = texelFetch(T2[pc.near], p, 0), a = texelFetch(T2[pc.far], p, 0); float t = a.w > n.w * 1.01 ? sat((z - n.w) / (a.w - n.w)) : 1., off = max(max(n.w / z, z / max(a.w, 1.)), 1.) - 1, w = wx[o.x] * wy[o.y] / (1 + sq(off * 30.)) + 1e-5; s += vec4(mix(n.rgb, a.rgb, t), 1) * w; }
+  return s.rgb / s.a;
+}
+void main() {
+  setup(pc.b); ivec2 px = ivec2(gl_GlobalInvocationID.xy); if (px.x >= P.w || px.y >= P.h) return; vec2 uv = (vec2(px) + .5) / vec2(P.w, P.h), q = uv * 2 - 1; vec3 d = normalize(P.fwd + P.right * q.x * P.tx - P.up * q.y * P.ty), z = texelFetch(T2[pc.span], px, 0).xyz; float front = min(tex2l(SKY.front, CLAMP, uv, 0).r + 30, 40000.); if (SKY.thread >= 0) { front = 40000; boltVeil = max(smooth_(SKY.thread, uv), 0.); } z.xy = min(z.xy, vec2(front));
+  vec2 at = (vec2(px) + .5) * .5 - .5; vec3 c = lit(at, min(z.x, 30000.)) + boltSee(P.pos, d, z.x, pxAngle * UNIT, 0, false); if (z.z < 1 && z.y > z.x * 1.02) c = mix(lit(at, min(z.y, 30000.)) + boltSee(P.pos, d, z.y, pxAngle * UNIT, 0, false), c, z.z);
+  imageStore(I2[pc.hdr], px, vec4(imageLoad(I2[pc.hdr], px).rgb + c, 1));
+}

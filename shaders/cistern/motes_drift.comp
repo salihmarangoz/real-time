@@ -1,0 +1,21 @@
+#version 460
+// A random field that carries points away, soft and repeating. gather: the slope of a country of hills; where slopes run together the
+// motes meet in veils and threads, as thin as they like. Its fourth part tells how closely a mote's neighbours have come: only a crowd shines,
+// so the air between the veils stays clear.
+// src >= 0: the closest crowd within a cell around each place, to pass by empty air.
+#include "bindless.glsl"
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(push_constant) uniform PC { int gather, n; float veil; int src, crowd; } pc;          // veil: how far the slopes carry, in tiles
+vec3 grad(ivec3 p, int per, int salt) { p = ((p % per) + per) % per; return normalize(hash3(p + salt * 131) * 2 - 1.0001); }
+float hill(vec3 p, int per, int salt) {
+  p *= per; ivec3 i = ivec3(floor(p)); vec3 f = p - i, u = f * f * f * (f * (f * 6 - 15) + 10); float r = 0;
+  for (int k = 0; k < 8; k++) { ivec3 o = ivec3(k & 1, k >> 1 & 1, k >> 2); vec3 w = mix(1 - u, u, vec3(o)); r += w.x * w.y * w.z * dot(grad(i + o, per, salt), f - o); } return r;
+}
+const float e = .004; const vec3 X = vec3(e, 0, 0), Y = vec3(0, e, 0), Z = vec3(0, 0, e);
+float hills(vec3 p) { return hill(p, 4, 1) / 16 + hill(p, 9, 2) * .8 / 81 + hill(p, 19, 3) * .5 / 361; }
+vec3 slope(vec3 p) { return -vec3(hills(p + X) - hills(p - X), hills(p + Y) - hills(p - Y), hills(p + Z) - hills(p - Z)) / (2 * e); }
+void main() {
+  ivec3 c = ivec3(gl_GlobalInvocationID);
+  if (pc.src >= 0) { float m = 0; const int R = 6, s = pc.n / imageSize(I3[pc.crowd]).x; for (int z = -R; z <= R + s; z++) for (int y = -R; y <= R + s; y++) for (int x = -R; x <= R + s; x++) m = max(m, imageLoad(I3[pc.src], (c * s + ivec3(x, y, z) + pc.n) % pc.n).w); imageStore(I3[pc.crowd], c, vec4(m)); return; }
+  vec3 p = (vec3(c) + .5) / pc.n; mat3 J = mat3(1) + mat3(slope(p + X) - slope(p - X), slope(p + Y) - slope(p - Y), slope(p + Z) - slope(p - Z)) * (pc.veil / (2 * e)); imageStore(I3[pc.gather], c, vec4(slope(p), smoothstep(1.2, 4., 1 / max(abs(determinant(J)), .01))));
+}

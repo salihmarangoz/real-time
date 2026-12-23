@@ -1,0 +1,4 @@
+#version 460
+#define EDGE
+#define AA_BUDGET .6                 // the jars are full of edges
+#include "city/room_main.glsl"

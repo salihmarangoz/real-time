@@ -1,0 +1,15 @@
+#version 460
+// First: the picture in the hole as TILES lamps: what each tile lets into the room. Second: the tiles mixed (Room::load says how), for room_glow.comp; and what the dust in the beam throws back on the wood round the hole: rim() in room.glsl
+#include "city/room.glsl"
+layout(local_size_x = 48) in;
+layout(push_constant, scalar) uniform PC { RoomBuf b; PF mix_; int second; } pc;
+void main() {
+  R = pc.b.p; int k = int(gl_GlobalInvocationID.x); vec3 e = vec3(0);
+  if (pc.second == 0) {
+    for (int i = 0; i < 256; i++) { vec2 u = (vec2(k % TX, k / TX) + (vec2(i & 15, i >> 4) + .5) / 16) / vec2(TX, TY) * 2 - 1; e += city(normalize(R.wf + R.wr * u.x * R.wtx - R.wu * u.y * R.wty), 2 * R.wty / TY / 16, false) / 256; }      // so close together that they read only levels whose 540 rows were halved without a rest: on the next ones (67, 33) the room trembled while a stroke climbed
+    R.lamp.v[k] = e * vec3(1.08, 1, .86) * (R.gain * R.bounce / MOVE); return;      // the lime paint's colour
+  }
+  if (k < WAYS) { for (int t = 0; t < TILES; t++) e += R.lamp.v[t] * pc.mix_.v[k * TILES + t]; R.lamp.v[TILES + RING + k] = e; return; } k -= WAYS; if (k >= RING) return;
+  float f = (k + .5) * TAU / RING; vec3 r = vec3(0, cos(f), sin(f)); for (int t = 0; t < TILES; t++) { vec2 u = ((vec2(t % TX, t / TX) + .5) / vec2(TX, TY) * 2 - 1) * vec2(R.wtx, R.wty); vec3 w = -normalize(R.wf + R.wr * u.x - R.wu * u.y); if (w.x > 0) e += R.lamp.v[t] * (w.x * w.x / (1.03 - dot(w, r)) / pow(1 + dot(u, u), 1.5)); }
+  R.lamp.v[TILES + k] = e * (MOVE / R.bounce * R.halo / PI * R.wtx * R.wty / TILES);
+}

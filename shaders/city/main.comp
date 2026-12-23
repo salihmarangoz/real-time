@@ -1,0 +1,12 @@
+#version 460
+#include "main.glsl"
+layout(push_constant, scalar) uniform PC { ParamBuf b; int hdr, depth, id, span; PU list; int wave, mirror; } pc;        // span: nearest and farthest surface in the pixel, share of the near one; mirror: how well the sea mirrors (negative until mirror.comp sends a ray), on land the light on the surface without its own
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 2, r32ui) uniform uimage2D IU[];
+layout(set = 0, binding = 2, rgba32ui) uniform uimage2D IU4[];
+void main() {
+  setup(pc.b); ivec2 px = ivec2(gl_GlobalInvocationID.xy); if (px.x >= P.w || px.y >= P.h) return; float l; vec3 d = rayAt(vec2(px) + .5, l); Hit h = trace(P.pos, d, .05, 60000.); vec3 c; float ext = exp(-airMean() * h.t); seaRay = false;
+  if (h.kind == SEA) c = sea(P.pos + d * h.t, d, h.t, 0., vec2(0)) * ext; else { c = surface(h, d, vec2(px) + .5, grainAt(px)); seaF = 0; seaE = h.kind == CITY ? vec3(even) : vec3(0); } if (any(isnan(seaE)) || any(isinf(seaE))) seaE = vec3(0); imageStore(I2[pc.mirror], px, vec4(seaE * ext, -seaF)); if (any(isnan(c)) || any(isinf(c))) c = vec3(0);
+  float z = h.kind == NONE ? 1e6 : h.t; imageStore(I2[pc.hdr], px, vec4(c, 1)); imageStore(I2[pc.depth], px, vec4(h.kind == NONE ? 1e30 : z / l)); imageStore(IU[pc.id], px, uvec4(aaId(h.kind == NONE ? 0u : h.kind == SEA ? 1u : 2u + h.type, h.ng))); imageStore(I2[pc.span], px, vec4(z, z, 1, 0));
+  imageStore(IU4[pc.wave], px, h.kind == SEA ? uvec4(packHalf2x16(seaM), packHalf2x16(seaS.xy), floatBitsToUint(seaS.z), 1) : uvec4(0));
+}

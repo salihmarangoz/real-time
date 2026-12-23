@@ -1,0 +1,45 @@
+#version 460
+// The large shapes of the storm as vapour, made once while loading for a box of the world: x how deep in the cloud a place lies (0 where its
+// outermost shreds end, 1 in the core some 250 m further in), y thin veils in the clear air between. The air is traced back through its
+// eddies first: that draws the billows out into tongues, curls and torn banks.
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
+layout(push_constant, scalar) uniform PC { int flow, dst, z0, kind; ivec3 n; vec3 lo; float cell; } pc;
+const float BASE = 1281;
+float heads(vec3 p) { ivec3 i = ivec3(floor(p)); vec3 f = p - vec3(i); float s = 0; for (int k = 0; k < 27; k++) { ivec3 o = ivec3(k % 3, k / 3 % 3, k / 9) - 1; vec3 q = vec3(o) + .1 + .8 * hash3(i + o) - f; s += exp(-45 * dot(q, q)); } return sat(1 + log(s + 1e-19) / 45); }      // 1 on the crown of a billow, 0 in the creases, which are soft: sharp ones would show the cells they are stored in
+float noise(vec3 p) {                                        // gradient noise about 0, within +-.7; value noise would show its lattice
+  ivec3 i = ivec3(floor(p)); vec3 f = p - vec3(i), u = f * f * f * (f * (f * 6 - 15) + 10); float r = 0; for (int k = 0; k < 8; k++) { ivec3 o = ivec3(k & 1, k >> 1 & 1, k >> 2); vec3 w = mix(1 - u, u, vec3(o)); r += w.x * w.y * w.z * dot(normalize(hash3(i + o + 1000) * 2 - 1.0001), f - vec3(o)); } return r; }
+const mat3 TURN = mat3(0, .8, .6, -.8, .36, -.48, -.6, -.48, .64);      // every octave lies askew, or their lattices would show as boxes
+float rough(vec3 p, int oct) { float a = 1, r = 0; for (int i = 0; i < oct; i++) { p = TURN * p; r += a * noise(p); p = p * 2.03 + 17.1; a *= .5; } return r; }
+vec3 carried(vec3 p, float far) { for (int i = 0; i < 12; i++) p -= (tex3l(pc.flow, REPEAT, p / 4100., 0).xyz * 260 + tex3l(pc.flow, REPEAT, p / 730. + .3, 0).xyz * 85) * (far / 12); return p; }
+float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.) / k; return min(a, b) - h * h * k * .25; }
+// The towers between which bars 81 to 88 stand: x, z, radius, top. Below 1900 m they stand in one common layer
+const vec4 TOWER[16] = vec4[16](vec4(-1750, -3690, 290, 4000), vec4(-1380, -2730, 330, 4400), vec4(-880, -3830, 420, 4700), vec4(-520, -2960, 250, 3420), vec4(20, -2480, 480, 5000), vec4(230, -3520, 360, 4250), vec4(1050, -3050, 560, 5300), vec4(700, -4350, 500, 5100),
+  vec4(-600, -4900, 560, 4900), vec4(-900, -1900, 480, 4300), vec4(1900, -3900, 520, 4600), vec4(1800, -2150, 540, 4800), vec4(-2500, -4300, 420, 4500), vec4(-2350, -2350, 400, 4700), vec4(2600, -3050, 420, 5000), vec4(-1700, -5000, 380, 4100));
+float towers(vec3 p, vec3 b) {                               // distance to them; b: the same place less stirred, for the billows, which are younger than the towers
+  float d = 1e9; for (int i = 0; i < 16; i++) { vec4 T = TOWER[i]; if (distance(p.xz, T.xy) > T.z + 900) continue; float h = sat((p.y - 1700) / (T.w - 1700)); vec2 bow = vec2(noise(vec3(p.y / 800, i * 7 + .5, 1.5)), noise(vec3(p.y / 800, i * 7 + .5, 5.5)));
+    d = smin(d, distance(p, vec3(T.x + bow.x * 330 + 160 * h * h, clamp(p.y, 1400., T.w - T.z), T.y + bow.y * 330)) - T.z * mix(1.1, .8, smoothstep(0., .4, h)) + 70, 110); }
+  return d - 230 * (heads(p / 520.) - .55) - 120 * (heads(b / 235. + 3.) - .55) - 60 * (heads(b / 105. + 7.) - .55);
+}
+// Where the stroke of bar 80 climbs (its place at 900, 1100, ... 2500 m). Round it the base is broken into shreds with black sky between them
+const vec2 PATH[9] = vec2[9](vec2(149, 92), vec2(155, 80), vec2(125, 70), vec2(74, 67), vec2(20, 69), vec2(-35, 155), vec2(-120, 275), vec2(-250, 301), vec2(-425, 237));
+vec2 path(float h) { float y = clamp((h - 900) / 200, 0., 7.999); int i = int(y); return mix(PATH[i], PATH[i + 1], y - i); }
+void main() {
+  ivec3 c = ivec3(gl_GlobalInvocationID) + ivec3(0, 0, pc.z0); if (any(greaterThanEqual(c, pc.n))) return; vec3 p = pc.lo + (vec3(c) + .5) * pc.cell, q = carried(p, 1), b = carried(p, .3); float deep, near;
+  if (pc.kind == 0) {
+    // the layer that closes the sky over the city, with billows on top, and the towers that grow out of it
+    float top = 1900 + 420 * rough(vec3(q.xz / 1300, 2.5), 3) + 260 * (heads(q / vec3(600, 800, 600) + 9.) - .5); deep = -smin(max(q.y - top, BASE - 40 - q.y), towers(q, b), 150) / 270;
+    // a hole in it, slanting down to the old town; its rim is torn
+    vec3 g = q - vec3(600, 2600, -3040); const vec3 GAP = normalize(vec3(-100, -1500, 600)); float along = dot(g, GAP); deep = min(deep, max((length((g - GAP * along) * vec3(.72, 1, 1)) - 500) / 330, (-along - 700) / 300)); deep = max(deep, .5 * smoothstep(.0, .35, rough(b / vec3(400, 170, 400) + 9., 3)) * smoothstep(1350., 1500., p.y) * smoothstep(2500., 2200., p.y));      // filaments across it
+    near = length(vec2(p.y - 3500, p.z + 3230)) + max(-2200 - p.x, 0.);
+  } else {
+    near = distance(p.xz, path(p.y)); float hang = BASE + 40 + 210 * rough(vec3(q.xz / 620, 5.5), 3) - 150 * (heads(vec3(q.x, 0, q.z) / 380.) - .4) - 70 * (heads(q / 150. + 3.) - .5) - 35 * (heads(b / 72. + 7.) - .5);      // the closed base from below, with pouches
+    deep = min(q.y - hang, 2700 - q.y) / 190; deep = min(deep, mix(1.5, 4. * (rough(b / vec3(430, 300, 430) + 2., 3) - .08), smoothstep(1100., 600., near)));      // broken into lumps round the channel, for a closed one would glow like fog
+    deep = max(deep, .75 * smoothstep(.10, .45, rough(b / vec3(230, 120, 230) + 5., 3)) * smoothstep(45., 110., distance(p.xz, path(p.y) + vec2(-118, -6))) * smoothstep(700., 500., near) * smoothstep(1000., 1090., p.y)); }      // and shreds under it
+  // torn shreds that pass close by the lens
+  if (pc.kind == 0) deep = max(deep, max(.55 * smoothstep(.12, .5, rough(b / vec3(210, 150, 210) + 5., 3)) * smoothstep(30., 110., near) * smoothstep(520., 300., near), .6 * smoothstep(.20, .5, rough(b / vec3(100, 70, 100) + 11., 3)) * smoothstep(20., 50., near) * smoothstep(230., 130., near)));
+  vec3 e = min(vec3(c) + .5, vec3(pc.n) - vec3(c) - .5) * pc.cell; if (pc.kind == 1) e.xz = vec2(1e4); float rim = min(e.x, min(e.y, e.z)); deep = min(deep, rim / 250 - .3);      // nothing is cut off at the box (at the sides of the second one the old cloud goes on)
+  // veils: thin sheets that hang between the towers, wavy and torn
+  vec3 v = carried(p, 1.4); float sheet = 0; for (int k = 0; k < 3 && deep < .9; k++) { int i = int(round((v.y - 2700) / 520)) + k - 1; if (i < -2 || i > 3) continue; float h = 2700 + 520 * float(i) + 380 * rough(vec3(v.xz / 1500, i * 5 + 2.5), 3); sheet += exp(-sq((v.y - h) / (85 + 70 * noise(vec3(v.xz / 700, i * 3 + .5))))) * smoothstep(-.05, .35, rough(vec3(v.xz / 900, i * 9 + 4.5), 4)); }      // the lowest ones float over the hole
+  imageStore(I3[pc.dst], c, vec4(sat(deep), sat(sheet) * smoothstep(100., 500., rim), 0, 0));
+}

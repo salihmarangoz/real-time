@@ -1,0 +1,15 @@
+#version 460
+// The wave behind one opening, once at loading: the sum over the points of the opening (Rayleigh and Sommerfeld's integral in the plane), for one wavelength per layer. Stored without what
+// changes fast, the phase exp(ikr) and the fall with 1/sqrt(r): so a small table is exact at any size on the screen. Coordinates: r / (r + 2) and the sine of the angle.
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { int dst, w, h, layer; float lambda, width; } pc;
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= pc.w || p.y >= pc.h) return;
+  float u = (float(p.x) + .5) / float(pc.w), r = max(2 * u / (1 - u), .02), s = (float(p.y) + .5) / float(pc.h), k = TAU / pc.lambda; vec2 q = vec2(max(r * sqrt(1 - s * s), .02), r * s), sum = vec2(0);
+  // the points of the opening, close together where q is near: z' = q.y + x tan(a), even steps of a
+  float a0 = atan((-.5 * pc.width - q.y) / q.x), a1 = atan((.5 * pc.width - q.y) / q.x); const int N = 768;
+  for (int i = 0; i < N; i++) { float a = mix(a0, a1, (float(i) + .5) / N), rho = q.x / cos(a), z = max(k * rho, .3), f = k * (rho - r) - PI / 4, m = sqrt(k / (TAU * rho)) * cos(a) * rho / cos(a);      // cos(a): obliquity; rho / cos(a): dz' / da
+    vec2 h = vec2(1 + .1171875 / (z * z), .375 / z); sum += m * vec2(h.x * cos(f) - h.y * sin(f), h.x * sin(f) + h.y * cos(f)); }      // the Hankel function H1, two terms after the leading one
+  imageStore(I2A[pc.dst], ivec3(p, pc.layer), vec4(sum * ((a1 - a0) / N) * sqrt(r + .25), 0, 0));
+}

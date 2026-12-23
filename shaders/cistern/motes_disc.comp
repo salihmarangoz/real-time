@@ -1,0 +1,15 @@
+#version 460
+// What a round aperture makes of a point out of focus, with the waves of light: Fresnel's rings, for red, green and blue. x: distance from
+// the middle in radii of the disc, 0 .. 1.3; y: Fresnel number 1 .. 32 (how many rings), in even steps of its logarithm. Mean over the disc: 1.
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform PC { int dst, w, h; } pc;
+float J0(float x) { x = abs(x); if (x < 8) { float y = x * x; return (57568490574. + y * (-13362590354. + y * (651619640.7 + y * (-11214424.18 + y * (77392.33017 + y * -184.9052456))))) / (57568490411. + y * (1029532985. + y * (9494680.718 + y * (59272.64853 + y * (267.8532712 + y))))); }
+  float z = 8 / x, y = z * z, a = x - .785398164; return sqrt(.636619772 / x) * (cos(a) * (1 + y * (-.1098628627e-2 + y * .2734510407e-4)) - z * sin(a) * (-.1562499995e-1 + y * .1430488765e-3)); }
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy); float r = (float(p.x) + .5) / float(pc.w) * 1.3, N = exp2((float(p.y) + .5) / float(pc.h) * 5); vec3 c = vec3(0); const int K = 1024;
+  for (int j = 0; j < 9; j++) {                          // three wavelengths to a colour, so the outer rings melt together as in white light
+    float n = N * 545. / mix(645., 440., (float(j) + .5) / 9.), u = TAU * n, v = u * r; vec2 s = vec2(0); for (int i = 0; i < K; i++) { float q = (float(i) + .5) / float(K); s += J0(v * q) * q * vec2(cos(u * q * q * .5), sin(u * q * q * .5)); }
+    c[j / 3] += dot(s, s) / float(K * K) * u * u / 3; }
+  imageStore(I2[pc.dst], p, vec4(c, 0));
+}

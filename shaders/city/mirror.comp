@@ -1,0 +1,12 @@
+#version 460
+// What the sea mirrors of the world: one ray for every pixel, with several strokes only for every second (few = 1) or fourth (2),
+// in a pass of its own, for a pixel without a ray would wait for its neighbours'. 8 x 4 neighbours share 32 well spread pairs
+// of numbers (Sobol), and every window of that size holds each once, so that their mean (calm.comp) shows no pattern.
+#include "main.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { ParamBuf b; int wave, depth, mirror, few; } pc;
+void main() {
+  setup(pc.b); ivec2 px = ivec2(gl_GlobalInvocationID.xy); px.x = (px.x << pc.few) + ((px.y & 1) << pc.few >> 1); if (px.x >= P.w || px.y >= P.h) return; uvec4 g = texelFetch(T2U[pc.wave], px, 0); if (g.w == 0u) return;
+  float l; vec3 d = rayAt(vec2(px) + .5, l); float t = texelFetch(T2[pc.depth], px, 0).x * l, F = abs(imageLoad(I2[pc.mirror], px).a); vec3 E = mirrored(P.pos + d * t, d, unpackHalf2x16(g.x), vec3(unpackHalf2x16(g.y), uintBitsToFloat(g.z)), F, 0., spread(px, pc.few)) * exp(-airMean() * t);
+  if (any(isnan(E)) || any(isinf(E))) E = vec3(0); imageStore(I2[pc.mirror], px, vec4(E, F));
+}

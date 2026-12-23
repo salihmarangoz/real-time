@@ -1,0 +1,18 @@
+#version 460
+// How hard it is for light to get from a flash to every place around it. Light wanders through a cloud; early on it is everywhere where the way is easiest,
+// exp(-d^2 / 4Dt), with d the way counted in sqrt(density) (Varadhan 1967). So one number per place holds the glow for all times. Three lamps, r g b.
+// First straight lines (jump 0), then every place asks its neighbours, near and far, whether the way through them is shorter: light runs under an anvil through
+// the open air and comes up through its thin rim. a: on the way sqrt(density), after the last round (jump < 0) how much cloud lies above
+#include "tops.glsl"
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(push_constant, scalar) uniform PC { TopsBuf b; int src, dst, jump; vec3 lo, size, lamp[3]; } pc;
+float rho(vec3 p) { return bodySmooth(storey(K.tHigh, p.xy, .5), p) + bodySmooth(storey(K.tLow, p.xy, .5), p); }
+float hard(vec3 p) { return sqrt(max(rho(p), .14)); }
+void main() {
+  K = pc.b.t; ivec3 c = ivec3(gl_GlobalInvocationID), N = imageSize(I3[pc.dst]); vec3 cell = pc.size / vec3(N), p = pc.lo + (vec3(c) + .5) * cell; vec4 o;
+  if (pc.jump == 0) { for (int l = 0; l < 3; l++) { vec3 v = pc.lamp[l] - p; float d = 0; const int M = 20; for (int i = 0; i < M; i++) d += hard(p + v * ((i + .5) / M)); o[l] = d / M * length(v); } o.a = hard(p); imageStore(I3[pc.dst], c, o); return; }
+  o = texelFetch(T3[pc.src], c, 0); int j = abs(pc.jump);
+  for (int k = 0; k < 27; k++) { ivec3 v = ivec3(k % 3, k / 3 % 3, k / 9) - 1, q = c + v * j; if (k == 13 || any(lessThan(q, ivec3(0))) || any(greaterThanEqual(q, N))) continue;
+    vec4 a = texelFetch(T3[pc.src], q, 0); float h = .5 * (o.a + a.a); if (j > 1) { h += texelFetch(T3[pc.src], c + v * j / 2, 0).a; if (j > 3) h += texelFetch(T3[pc.src], c + v * j / 4, 0).a + texelFetch(T3[pc.src], c + v * j * 3 / 4, 0).a; h /= j > 3 ? 4 : 2; } o.rgb = min(o.rgb, a.rgb + h * length(v * cell) * j); }
+  if (pc.jump < 0) { o.a = 0; for (int i = 0; i < 10; i++) o.a += rho(p + vec3(0, 0, .18 * (i + .5))) * .18; } imageStore(I3[pc.dst], c, o);
+}

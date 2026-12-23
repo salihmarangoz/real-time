@@ -1,0 +1,12 @@
+#version 460
+// The light in the rain at half size, for the nearest and the farthest surface of every 2 x 2 pixels
+#include "scene.glsl"
+#include "light.inc.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { ParamBuf b; int span, near, far, w, h; } pc;
+void main() {
+  setup(pc.b); ivec2 px = ivec2(gl_GlobalInvocationID.xy); if (px.x >= pc.w || px.y >= pc.h) return; vec2 uv = (vec2(px) + .5) / vec2(pc.w, pc.h), q = uv * 2 - 1; vec3 d = normalize(P.fwd + P.right * q.x * P.tx - P.up * q.y * P.ty); float a = 1e9, b = 0;
+  for (int i = 0; i < 4; i++) { vec3 z = texelFetch(T2[pc.span], min(px * 2 + ivec2(i & 1, i >> 1), ivec2(P.w, P.h) - 1), 0).xyz; a = min(a, z.x); b = max(b, z.y); } float front = min(tex2l(SKY.front, CLAMP, uv, 0).r + 30, 30000.); a = min(a, front); b = min(b, front);
+  float j = fract(52.9829189 * fract(dot(vec2(px) + 5.588238 * float(P.frame & 63), vec2(.06711056, .00583715)))); vec3 n, f = rain2(P.pos, d, a, b, 0., false, P.steps, j, n);
+  vec3 g = smog(P.pos, d, a, j); n += g; f += b > a * 1.02 ? smog(P.pos, d, b, j) : g; imageStore(I2[pc.near], px, vec4(n, a)); imageStore(I2[pc.far], px, vec4(f, b));
+}

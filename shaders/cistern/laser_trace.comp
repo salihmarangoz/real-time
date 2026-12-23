@@ -1,0 +1,9 @@
+#version 460
+// How far a ray flies until it meets the hall, for the ways of the pulses (Laser::cast). In: place and direction; out: the distance, in w of the first.
+#include "scene.glsl"
+layout(local_size_x = 1) in;
+layout(push_constant, scalar) uniform PC { PV4 rays; int tlas; } pc;
+void main() {
+  rayQueryEXT q; rayQueryInitializeEXT(q, AS[pc.tlas], gl_RayFlagsOpaqueEXT, 1, pc.rays.v[0].xyz, 1e-3, pc.rays.v[1].xyz, 300.); rayQueryProceedEXT(q);
+  pc.rays.v[0].w = rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT ? rayQueryGetIntersectionTEXT(q, true) : 300.;
+}

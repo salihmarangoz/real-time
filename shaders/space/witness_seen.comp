@@ -1,0 +1,20 @@
+#version 460
+// While a witness is made ready: which of its triangles its picture needs. The rays are those of the picture, sent to more sides: what the lens sees, what stands
+// in the mirrors, what throws a shadow on either. Marked are the triangles met, and the cells of a grid they were met in, so that their neighbours stay too
+#include "witness.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { WitnessBuf b; PU tri, cell; vec3 lo, size; int n, turn; } pc;
+bool ray(vec3 o, vec3 d, float a, out Hit h) {
+  rayQueryEXT q; rayQueryInitializeEXT(q, AS[W.tlas], gl_RayFlagsOpaqueEXT, 255, o, a, d, 1e4); rayQueryProceedEXT(q); if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
+  uint t = rayQueryGetIntersectionPrimitiveIndexEXT(q, true); surface(t, rayQueryGetIntersectionBarycentricsEXT(q, true), o, d, rayQueryGetIntersectionTEXT(q, true), h); atomicOr(pc.tri.v[t >> 5], 1u << (t & 31u));
+  uvec3 c = uvec3(clamp((h.p - pc.lo) / pc.size, vec3(0), vec3(pc.n - 1))); uint k = c.x + pc.n * (c.y + pc.n * c.z); atomicOr(pc.cell.v[k >> 5], 1u << (k & 31u)); return true;
+}
+void main() {
+  WB = pc.b; W = WB.w; ivec2 px = ivec2(gl_GlobalInvocationID.xy); if (px.x >= W.w || px.y >= W.h) return; Hit h, g, s;
+  for (int i = 0; i < 4; i++) {
+    vec2 u = (vec2(px) + hash3(ivec3(px, pc.turn * 64 + i)).xy) / vec2(W.w, W.h) * 2 - 1; vec3 d = normalize(W.fwd + W.right * u.x * W.tx - W.up * u.y * W.ty); float a = 0;
+    for (int j = 0; j < 6 && ray(W.pos, d, a, h); j++) {
+      ray(lift(h), W.L, 0, s); int kind = W.mat.m[h.mat].kind; bool exact = kind == MIRROR; vec3 o = lift(h), r = reflect(d, h.n);
+      for (int k = 0; k < 6; k++) { if (!exact) r = normalize(r + (hash3(ivec3(px, pc.turn * 4096 + i * 64 + j * 8 + k)) - .5) * .9); if (k == 0 && dot(r, h.ng) <= 0) r = reflect(r, h.ng); if (!ray(o, r, 0, g)) break; ray(lift(g), W.L, 0, s); exact = W.mat.m[g.mat].kind == MIRROR; if (!exact) break; o = lift(g); r = reflect(r, g.n); }
+      if (kind != MESH && kind != GLASS) break; a = h.t + 1e-4; } }
+}

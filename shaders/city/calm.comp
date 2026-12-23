@@ -1,0 +1,11 @@
+#version 460
+// What the sea mirrors of the world comes from one ray a pixel or fewer, dealt out so that every 8 x 4 pixels together know it well
+// (mirror.comp): their mean, a tent over exactly twice that period, times each pixel's own reflectance, goes into the picture.
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { int hdr, mirror, w, h; } pc;
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy), hi = ivec2(pc.w, pc.h) - 1; if (any(greaterThan(p, hi))) return; float F = abs(texelFetch(T2[pc.mirror], p, 0).a); if (F == 0) return; vec4 s = vec4(0, 0, 0, 1e-9);
+  for (int y = -3; y <= 3; y++) for (int x = -7; x <= 7; x++) { vec4 m = texelFetch(T2[pc.mirror], clamp(p + ivec2(x, y), ivec2(0), hi), 0); if (m.a > 0) s += vec4(m.rgb, 1) * float((8 - abs(x)) * (4 - abs(y))); }
+  imageStore(I2[pc.hdr], p, imageLoad(I2[pc.hdr], p) + vec4(s.rgb / s.a * F, 0));
+}

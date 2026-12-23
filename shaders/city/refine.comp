@@ -1,0 +1,17 @@
+#version 460
+// Seven or three more samples in the listed pixels. They look which surfaces the pixel shows, and each of these is
+// shaded once; a pixel with one surface only is here for the shadow on it: there every sample is shaded.
+#include "main.glsl"
+layout(push_constant, scalar) uniform PC { ParamBuf b; int hdr, depth, id, span; PU list; int wave, mirror; } pc;        // span: nearest and farthest surface in the pixel, share of the near one
+layout(local_size_x = 64) in;
+const vec2 OFF[7] = vec2[7](vec2(-.0625, .1875), vec2(.3125, .0625), vec2(-.1875, -.3125), vec2(-.3125, .3125), vec2(-.4375, -.0625), vec2(.1875, .4375), vec2(.4375, -.4375)), FEW[3] = vec2[3](vec2(-.35, .10), vec2(.22, .33), vec2(.12, -.36));
+uint key(Hit h) { return h.kind != CITY ? uint(h.kind) : h.num << 4 | h.type | 0x80000000u; }
+void main() {
+  setup(pc.b); uint k = gl_GlobalInvocationID.x; if (k >= pc.list.v[3]) return; uint q = pc.list.v[4 + k]; ivec2 px = ivec2(q & 65535u, q >> 16 & 16383u); bool plain = (q >> 30 & 1u) != 0u; int N = q >> 31 != 0u ? 7 : 3, m = 1; horizon = 3; float r = grainAt(px), l, z[8]; vec2 mid = vec2(px) + .5;
+  uint id[4]; vec4 at[4]; int from[4], count[4]; vec3 d = rayAt(mid, l); { Hit h = trace(P.pos, d, .05, 60000.); id[0] = key(h); at[0] = vec4(h.n, h.t); z[0] = h.kind == NONE ? 1e6 : h.t; } from[0] = -1; count[0] = 1;      // the surfaces in this pixel: which, normal and distance, the sample that found it, how many samples
+  if (!plain) for (int s = 0; s < N; s++) { d = rayAt(mid + (N == 7 ? OFF[s] : FEW[s]), l); Hit h = trace(P.pos, d, .05, 60000.); z[s + 1] = h.kind == NONE ? 1e6 : h.t; uint i = key(h); int j = 0; for (; j < m; j++) if (id[j] == i && (h.kind != CITY || abs(at[j].w - h.t) < .03 * h.t && (h.type == T_FOLIAGE || dot(at[j].xyz, h.n) > .97))) break; if (j == m && m < 4) { id[m] = i; at[m] = vec4(h.n, h.t); from[m] = s; count[m++] = 0; } count[min(j, m - 1)]++; }
+  vec3 c = imageLoad(I2[pc.hdr], px).rgb; float w = float(count[0]) / (1 + lum(c) * P.exposure), ws = w; vec3 sum = c * w; int M = plain ? N : m - 1;
+  for (int j = 0; j < M; j++) { int s = plain ? j : from[j + 1]; d = rayAt(mid + (N == 7 ? OFF[s] : FEW[s]), l); Hit h = trace(P.pos, d, .05, 60000.); if (plain) z[s + 1] = h.kind == NONE ? 1e6 : h.t; c = surface(h, d, mid, fract(r + float(s + 1) * .618034)); if (any(isnan(c)) || any(isinf(c))) continue; w = float(plain ? 1 : count[j + 1]) / (1 + lum(c) * P.exposure); sum += c * w; ws += w; }
+  float zn = 1e9, zf = 0; for (int i = 0; i <= N; i++) { zn = min(zn, z[i]); zf = max(zf, z[i]); } float cut = sqrt(zn * zf), n = 0, a = 0, b = 0; for (int i = 0; i <= N; i++) if (z[i] <= cut) { n++; a += z[i]; } else b += z[i];
+  imageStore(I2[pc.hdr], px, vec4(sum / ws, 1)); imageStore(I2[pc.span], px, vec4(a / max(n, 1.), n <= N ? b / (N + 1 - n) : a / n, n / (N + 1), 0));
+}

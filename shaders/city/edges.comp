@@ -1,0 +1,15 @@
+#version 460
+// Lists the pixels that need more samples: outlines of things against what lies far behind them, and hard contrasts on the
+// city itself (weak ones get three samples more, all others seven). Where a single surface fills the neighbourhood (plain),
+// only the light on it counts: windows are filtered as they are. The sea is filtered analytically and only counts at its shores.
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { PU list; int hdr, id, span, mirror, w, h; float exposure; uint cap; } pc;
+float tone(float l) { l *= pc.exposure; return pow(l / (.8 + l) + .002, .45); }      // about as the eye will see it: steps in what stays black don't count
+float tone(ivec2 p) { return tone(lum(texelFetch(T2[pc.hdr], p, 0).rgb)); }
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy), hi = ivec2(pc.w, pc.h) - 1; if (any(greaterThan(p, hi))) return; uint a = texelFetch(T2U[pc.id], p, 0).r; float za = texelFetch(T2[pc.span], p, 0).r, lo = tone(p), up = lo; bool e = false, land = a >> 24 > 1u, plain = true;
+  for (int k = 0; k < 8; k++) { int j = k < 4 ? k : k + 1; ivec2 q = clamp(p + ivec2(j % 3 - 1, j / 3 - 1), ivec2(0), hi); uint b = texelFetch(T2U[pc.id], q, 0).r; float z = texelFetch(T2[pc.span], q, 0).r; land = land || b >> 24 > 1u; plain = plain && a == b; if (max(z, za) > min(z, za) * 1.03 && (a >> 24 > 1u || b >> 24 > 1u)) e = true; float t = tone(q); lo = min(lo, t); up = max(up, t); }
+  if (plain && a >> 24 > 1u) { lo = 9; up = 0; for (int k = 0; k < 9; k++) { float t = tone(texelFetch(T2[pc.mirror], clamp(p + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), hi), 0).r); lo = min(lo, t); up = max(up, t); } }
+  e = e && up - lo > .08; if (e || (land && up - lo > .14)) { uint k = atomicAdd(pc.list.v[3], 1u); if (k < pc.cap) { pc.list.v[4 + k] = uint(p.x) | uint(p.y) << 16 | uint(plain) << 30 | uint(!plain && up - lo > .40) << 31; atomicMax(pc.list.v[0], k / 64u + 1u); } }
+}

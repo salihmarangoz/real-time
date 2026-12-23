@@ -1,0 +1,29 @@
+#version 460
+// Fills the table of laser_echo.glsl for one flash, while loading. Every cell looks in the same 512 directions, so neighbours err alike and the light stays smooth. pass 1: cells inside the stone get what their neighbours in the air have, with a minus, so that no cell takes it from one of these and the order in which they are filled doesn't matter
+#include "scene.glsl"
+#include "laser_echo.glsl"
+layout(local_size_x = 64) in;
+layout(push_constant, scalar) uniform PC { EchoBuf to; RecBuf rec; vec3 L, rho; ivec2 from; int tlas, pass; float soft; } pc;          // L: the flash; rho: how much of its colour brick, walls and stone throw back; from: the first cell; heights over the raised water, the hall stands LIFT lower
+const float LIFT = 3; const int N = 512;
+bool seek(vec3 o, vec3 d, float far, out float t, out vec3 n, out uint mat) {
+  rayQueryEXT q; rayQueryInitializeEXT(q, AS[pc.tlas], gl_RayFlagsOpaqueEXT, 1, o + vec3(0, LIFT, 0), 0, d, far); rayQueryProceedEXT(q); if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
+  t = rayQueryGetIntersectionTEXT(q, true); Rec r = pc.rec.r[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)]; Vtx a = r.v.v[r.i.t[rayQueryGetIntersectionPrimitiveIndexEXT(q, true)].x]; mat = a.mat & 3u; vec3 tv[3]; rayQueryGetIntersectionTriangleVertexPositionsEXT(q, true, tv); n = rotY(normalize(cross(tv[1] - tv[0], tv[2] - tv[0])), r.yaw); if (dot(n, rotY(unpackN(a.n), r.yaw)) < 0) n = -n; return true;
+}
+bool open(vec3 o, vec3 d, float far) { rayQueryEXT q; rayQueryInitializeEXT(q, AS[pc.tlas], gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, 1, o + vec3(0, LIFT, 0), 0, d, far); rayQueryProceedEXT(q); return rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT; }
+float optical(vec3 a, vec3 b) { return length(b - a) * mix(1., IOR, sat(max(-min(a.y, b.y), 0.) / max(abs(a.y - b.y), .01))); }          // the part of a way that lies under water counts more
+void main() {
+  const uint id = gl_GlobalInvocationID.x; if (id >= uint(NEAR.x * NEAR.y * NEAR.z)) return; const ivec3 c = ivec3(id % NEAR.x, id / NEAR.x % NEAR.y, id / (NEAR.x * NEAR.y)); const vec3 x = CORNER + (vec3(c + ivec3(pc.from.x, 0, pc.from.y)) + .5) * CELL; vec4 e[ECHO];
+  if (pc.pass == 1) {
+    if (echoOf(pc.to.v[id * ECHO]).x >= 0) return; for (int k = 0; k < ECHO; k++) e[k] = vec4(0); float w = 0;
+    for (int j = 0; j < 27; j++) { ivec3 q = c + ivec3(j % 3, j / 3 % 3, j / 9) - 1; if (any(lessThan(q, ivec3(0))) || any(greaterThanEqual(q, NEAR))) continue; uint to = uint((q.z * NEAR.y + q.y) * NEAR.x + q.x) * ECHO; if (echoOf(pc.to.v[to]).x < 0) continue; for (int k = 0; k < ECHO; k++) e[k] += echoOf(pc.to.v[to + k]); w++; }
+    for (int k = 0; k < ECHO; k++) { e[k] /= max(w, 1); pc.to.v[id * ECHO + k] = packed(vec4(-e[k].x - 1e-4, e[k].yzw)); } return; }
+  for (int k = 0; k < ECHO; k++) e[k] = vec4(0); const float way0 = optical(x, pc.L); int inside = 0;
+  for (int i = 0; i < N; i++) {
+    float z = 1 - (2 * float(i) + 1) / float(N), a = float(i) * 2.399963; vec3 d = vec3(sqrt(1 - z * z) * cos(a), z, sqrt(1 - z * z) * sin(a)), d0 = d, p = x; float way = 0, thr = 1;
+    for (int b = 0; b < 3; b++) {
+      float t; vec3 n; uint m; if (!seek(p, d, 60., t, n, m)) break; if (dot(n, d) > 0) { if (b == 0) inside++; break; } vec3 y = p + d * t; way += optical(p, y); thr *= m == 3u ? .12 : pc.rho[m];
+      vec3 l = pc.L - y; float r = length(l); l /= r; float cs = dot(n, l); if (cs > 0 && open(y + n * .02, l, r - .06)) { float later = max(way + optical(y, pc.L) - way0, 0.), g = thr * cs / PI / (pc.soft + pow(r, 1.2)); int k = 0; while (k < ECHO - 1 && later > LATER[k + 1]) k++;
+        if (k == ECHO - 1) { if (later < 45.) e[k] += g * vec4(1, d0); } else { float f = (later - LATER[k]) / (LATER[k + 1] - LATER[k]); e[k] += g * (1 - f) * vec4(1, d0); e[k + 1] += g * f * vec4(1, d0); } }
+      uvec3 h = pcg3(uvec3(i, b, 91)); d = cosDir(n, vec2(h.xy >> 8) / 16777216.); p = y + n * .02; } }
+  for (int k = 0; k < ECHO; k++) pc.to.v[id * ECHO + k] = packed(inside > N / 6 ? vec4(-1) : e[k] / N);
+}

@@ -1,0 +1,9 @@
+#version 460
+// The light of one flash in the cloud around it, at this moment. Late light has wandered far, and ice has taken the red out of it
+#include "tops.glsl"
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(push_constant, scalar) uniform PC { int src, dst; vec4 pulse[9]; vec3 lo, size, lamp[3]; } pc;      // pulse, of lamp i / 3: strength, 1 / (4 D t), blue 0..1, 1 / square of the distance at which half of it is lost
+void main() {
+  ivec3 c = ivec3(gl_GlobalInvocationID); vec4 d = texelFetch(T3[pc.src], c, 0); vec3 s = vec3(0), p = pc.lo + (vec3(c) + .5) / vec3(imageSize(I3[pc.dst])) * pc.size; for (int i = 0; i < 9; i++) { vec4 k = pc.pulse[i]; if (k.x <= 0) continue; float x = d[i / 3]; vec3 v = p - pc.lamp[i / 3]; s += k.x / (1 + dot(v, v) * k.w) * (.85 * exp(-1.3 * x * x * k.y) + .18 * exp(-.4 * x * x * k.y) + .04 * exp(-.1 * x * x * k.y)) * mix(vec3(1., .98, .96), vec3(.28, .48, 1.), 1 - exp(-1.2 * k.z - x * x * .02)); }      // what has wandered farther makes a second, wider glow
+  s *= .1 + .9 * (1 - exp(-1.1 * d.a)); imageStore(I3[pc.dst], c, vec4(s / (1 + .10 * s.g), 1));      // a gentle shoulder, or folds would drown in the middle of a flash
+}

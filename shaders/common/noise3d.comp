@@ -1,0 +1,21 @@
+#version 460
+// Tileable 3D noise, rgba8: r gradient fbm, g finer gradient fbm, b Worley fbm (1 at the points), a ridged
+// % of a negative number is undefined in Vulkan and wrong here for all but powers of two: shift first
+#include "bindless.glsl"
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(push_constant) uniform PC { int dst, n; } pc;
+vec3 grad(ivec3 p, int per, int salt) { p = (p + 4 * per) % per; return normalize(hash3(p + salt * 131) * 2 - 1.0001); }
+float perlin(vec3 p, int per, int salt) {
+  p *= per; ivec3 i = ivec3(floor(p)); vec3 f = p - i, u = f * f * f * (f * (f * 6 - 15) + 10); float r = 0;
+  for (int k = 0; k < 8; k++) { ivec3 o = ivec3(k & 1, k >> 1 & 1, k >> 2); vec3 w = mix(1 - u, u, vec3(o)); r += w.x * w.y * w.z * dot(grad(i + o, per, salt), f - o); } return r;
+}
+float worley(vec3 p, int per, int salt) {
+  p *= per; ivec3 i = ivec3(floor(p)); vec3 f = p - i; float d = 1e9;
+  for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { ivec3 o = ivec3(x, y, z), c = (i + o + per) % per; vec3 q = vec3(o) + hash3(c + salt * 77) - f; d = min(d, dot(q, q)); } return 1 - sqrt(d);
+}
+void main() {
+  ivec3 c = ivec3(gl_GlobalInvocationID); vec3 p = (vec3(c) + .5) / pc.n; vec4 r = vec4(0); float a = 1, s = 0;
+  for (int o = 0; o < 5; o++) { r.x += a * perlin(p, 4 << o, 1); r.y += a * perlin(p, 9 << o, 2); r.w += a * (1 - 2 * abs(perlin(p, 5 << o, 3))); s += a; a *= .5; }
+  r.z = worley(p, 6, 4) * .625 + worley(p, 12, 5) * .25 + worley(p, 24, 6) * .125; r.w /= s;
+  imageStore(I3[pc.dst], c, clamp(vec4(r.x * .75 + .5, r.y * .75 + .5, r.z, r.w * 1.2 - .1), 0., 1.));
+}

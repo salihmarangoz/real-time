@@ -1,0 +1,17 @@
+#version 460
+// Multiplies the picture's spectrum with the lens's, per colour channel. Both hold r + i g in xy and b in zw, so each
+// channel's spectrum is separated by symmetry first. Works on pairs (p, -p).
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform PC { int img, kernel, w, h; } pc;
+vec2 cm(vec2 a, vec2 b) { return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
+void sep(vec2 z, vec2 y, out vec2 r, out vec2 g) { r = .5 * vec2(z.x + y.x, z.y - y.y); g = .5 * vec2(z.y + y.y, y.x - z.x); }
+void main() {
+  ivec2 N = ivec2(pc.w, pc.h), p = ivec2(gl_GlobalInvocationID.xy), q = (N - p) % N;
+  if (p.x > N.x / 2 || ((p.x == 0 || p.x == N.x / 2) && p.y > N.y / 2)) return;      // each pair once
+  vec4 z = imageLoad(I2[pc.img], p), y = imageLoad(I2[pc.img], q), kz = imageLoad(I2[pc.kernel], p), ky = imageLoad(I2[pc.kernel], q);
+  vec2 r, g, kr, kg; sep(z.xy, y.xy, r, g); sep(kz.xy, ky.xy, kr, kg); r = cm(r, kr); g = cm(g, kg);
+  vec2 b = cm(z.zw, kz.zw);
+  imageStore(I2[pc.img], p, vec4(r.x - g.y, r.y + g.x, b));
+  if (p != q) imageStore(I2[pc.img], q, vec4(r.x + g.y, -r.y + g.x, b.x, -b.y));     // the signals are real: F(-p) = conj F(p)
+}

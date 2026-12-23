@@ -1,0 +1,37 @@
+#version 460
+// Impulse response of the hall: for every light map texel, how much bounced light arrives after which path length.
+// Light from L (and from its mirror image in the water) with intensity 1; result is radiosity / albedo.
+#include "scene.glsl"
+layout(local_size_x = 64) in;
+struct Texel { vec3 p; uint n; uint xy; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer Texels { Texel t[]; };
+layout(push_constant, scalar) uniform PC { Texels tex; PF hist; PV4 dir; RecBuf rec; vec3 L; int tlas; uint first, count, seedBase, spp; } pc;        // dir: energy-weighted direction the echo comes from
+
+bool blocked(vec3 o, vec3 d, float t) { rayQueryEXT q; rayQueryInitializeEXT(q, AS[pc.tlas], gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, 1, o, 0, d, t); rayQueryProceedEXT(q); return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT; }
+// irradiance / pi from the source at p, and the distance; twice: straight, and by way of the water
+vec2 lit(vec3 p, vec3 n, vec3 L) { vec3 l = L - p; float r = length(l); l /= r; float c = dot(n, l); if (c <= 0 || blocked(p + n * .01, l, r - .02)) return vec2(0, r); return vec2(c / (PI * r * r), r); }
+vec2 litWater(vec3 p, vec3 n, vec3 L) {
+  if (L.y < .2 || p.y < .02) return vec2(0, 1); vec3 M = vec3(L.x, -L.y, L.z), l = M - p; float r = length(l); l /= r; float c = dot(n, l), F = fresnel(max(-l.y, 0.), IOR); if (c * F < 1e-3) return vec2(0, r); float t = p.y / -l.y; if (blocked(p + n * .01, l, t)) return vec2(0, r); return vec2(F * c / (PI * r * r), r); }
+void main() {
+  uint k = gl_GlobalInvocationID.x; if (k >= pc.count) return; Texel tx = pc.tex.t[pc.first + k]; vec3 n0 = unpackN(tx.n); float r0 = length(tx.p - pc.L);
+  seed(uvec3(pc.first + k, pc.seedBase, 77)); vec4 dom = vec4(0);
+  for (uint s = 0; s < pc.spp; s++) {
+    vec3 p = tx.p, n = n0, d0; float thr = 1, len = 0;
+    for (int b = 0; b < 7; b++) {
+      vec3 d = cosDir(n, rnd2()), o = p + n * .01; if (b == 0) d0 = d; bool ok = false; float mirror = 1;
+      for (int w = 0; w < 2; w++) {
+        rayQueryEXT q; rayQueryInitializeEXT(q, AS[pc.tlas], gl_RayFlagsOpaqueEXT, 1, o, 0, d, 300.); rayQueryProceedEXT(q); bool h = rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT; float t = h ? rayQueryGetIntersectionTEXT(q, true) : 1e9;
+        float tw = d.y < 0 && o.y > .001 ? -o.y / d.y : 1e9;
+        if (tw < t) { float F = fresnel(-d.y, IOR); len += tw; if (rnd() < F) { o += d * tw; o.y = .0015; d.y = -d.y; continue; } thr *= .12; o += d * tw; p = vec3(o.x, .002, o.z); n = vec3(0, 1, 0); ok = true; break; }  // swallowed: a dark floor glimpsed through the water
+        if (!h) break;
+        len += t; Rec r = pc.rec.r[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)]; uvec3 id = r.i.t[rayQueryGetIntersectionPrimitiveIndexEXT(q, true)]; vec2 bc = rayQueryGetIntersectionBarycentricsEXT(q, true); Vtx a = r.v.v[id.x];
+        n = rotY(normalize(unpackN(a.n) * (1 - bc.x - bc.y) + unpackN(r.v.v[id.y].n) * bc.x + unpackN(r.v.v[id.z].n) * bc.y), r.yaw); if (dot(n, d) > 0) n = -n; p = o + d * t; thr *= RHO[a.mat & 3u]; ok = true; break;
+      }
+      if (!ok) break;
+      vec2 e = lit(p, n, pc.L), m = litWater(p, n, pc.L);
+      for (int w = 0; w < 2; w++) { vec2 z = w == 0 ? e : m; if (z.x <= 0) continue; float x = clamp(binOf(max(0., len + z.y - r0)), 0., BINS - 1.001); uint i = (pc.first + k) * BINS + uint(x); float e = z.x * thr; pc.hist.v[i] += e * (1 - fract(x)); pc.hist.v[i + 1] += e * fract(x); dom += vec4(d0, 1) * e; }
+      if (b > 2) { float q = min(.9, thr * 3); if (rnd() > q) break; thr /= q; }
+    }
+  }
+  pc.dir.v[pc.first + k] += dom;
+}

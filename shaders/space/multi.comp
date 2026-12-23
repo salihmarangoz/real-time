@@ -1,0 +1,14 @@
+#version 460
+// Light scattered more than once in the air, per unit of sunlight (Hillaire 2020, section 5.5).
+#include "scene.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { ParamBuf b; int dst; } pc;
+void main() {
+  Params P = pc.b.p; ivec2 p = ivec2(gl_GlobalInvocationID.xy); float mu = p.x / 31. * 2 - 1, r = RE + .01 + p.y / 31. * (RT - RE - .02); vec3 o = vec3(0, 0, r), sun = vec3(sqrt(max(0., 1 - mu * mu)), 0, mu), L = vec3(0), F = vec3(0); const int N = 256, M = 40;
+  for (int i = 0; i < N; i++) {
+    float z = 1 - (2. * i + 1) / N, a = 2.39996323 * i; vec3 d = vec3(sqrt(1 - z * z) * vec2(cos(a), sin(a)), z); Ray q = ray(o, d); float tg = hitGlobe(q, RE), t1 = min(tg, -q.b + halfChord(q, RT)), dt = t1 / M; vec3 T = vec3(1);
+    for (int k = 0; k < M; k++) { vec3 x = o + d * (dt * (k + .5)); float rr = length(x); vec3 air = airAt(rr - RE), s = RAY * air.x + MIE * air.y, e = airExt(air), Ts = exp(-e * dt), I = (s - s * Ts) / e; L += T * I * sunThrough(P, rr, dot(x, sun) / rr) / (4 * PI); F += T * I; T *= Ts; }
+    if (tg < 1e29) { vec3 x = o + d * tg; float c = dot(x, sun) / RE; L += T * sunThrough(P, RE + .01, c) * max(c, 0.) * .3 / PI; }
+  }
+  L /= N; F /= N; imageStore(I2[pc.dst], p, vec4(L / (1 - F), 1));
+}

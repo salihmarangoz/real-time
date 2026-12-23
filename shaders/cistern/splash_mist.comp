@@ -1,0 +1,4 @@
+#version 460
+#define MIST_N 144                                    // the front of the hit is thinner than a step of the usual 56: the edges of its shafts came out as stairs
+#define BROAD 2.5
+#include "mist.glsl"

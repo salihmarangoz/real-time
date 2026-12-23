@@ -1,0 +1,13 @@
+#version 460
+// The clouds as this frame's camera sees them, at half size: light and transmittance, how far away they are; and the air in front of them
+#include "bindless.glsl"
+#include "light.glsl"
+#include "sky/bolt.glsl"
+#include "sky/cloud.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { SkyBuf b; int dst, front, air, w, h; vec3 pos, fwd, right, up; float tx, ty; } pc;
+void main() {
+  skySetup(pc.b); ivec2 c = ivec2(gl_GlobalInvocationID.xy); if (c.x >= pc.w || c.y >= pc.h) return; vec2 q = (vec2(c) + .5) / vec2(pc.w, pc.h) * 2 - 1; vec3 d = normalize(pc.fwd + pc.right * q.x * pc.tx - pc.up * q.y * pc.ty);
+  vec3 L = vec3(0); float T = 1, f; clouds(pc.pos, d, 60000., fract(52.9829189 * fract(dot(vec2(c), vec2(.06711056, .00583715)))), 2 * pc.ty / pc.h, L, T, f); if (any(isnan(L)) || any(isinf(L))) L = vec3(0);
+  imageStore(I2[pc.dst], c, vec4(L, T)); imageStore(I2[pc.front], c, vec4(f)); vec3 A = vec3(0), t = vec3(1); skyAir(pc.pos, d, min(f, 40000.), 0, A, t); imageStore(I2[pc.air], c, vec4(A, t.x));
+}

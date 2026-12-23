@@ -1,0 +1,9 @@
+#version 460
+// 18.0: the flight to Medusa's tear goes over into the first pictures inside it, which show the same things on the same place: into b. From the left to the right, as the light that lay on her cheek moves on
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { int a, depth, b, dstDepth, w, h; float ea, eb, k; } pc;      // the flight's picture and its depth; exposures; how far it has come, 0 to 1. Alpha: the share of a pixel that something sharp covers (Frame::apart)
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= pc.w || p.y >= pc.h) return; const vec3 E = vec3(1e-3); float m = smoothstep(0., 1., pc.k * 1.7 - .7 * float(p.x) / float(pc.w));
+  vec4 a = imageLoad(I2[pc.a], p); float cover = mix(a.a, 1, m); vec3 c = pow(max(a.rgb / max(a.a, 1e-3) * pc.ea, E), vec3(1 - m)) * pow(max(imageLoad(I2[pc.b], p).rgb * pc.eb, E), vec3(m));
+  imageStore(I2[pc.b], p, vec4(c / pc.eb * cover, cover)); imageStore(I2[pc.dstDepth], p, vec4(imageLoad(I2[pc.depth], p).r)); }

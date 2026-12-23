@@ -1,0 +1,20 @@
+#version 460
+// The field of one stroke over radius and height round its channel: layers 0, 1 the part below the cloud (fluence; flux
+// outwards, flux upwards), 2, 3 the part inside. The channel is straight here; boltField() bends
+// the table to its real axis, but not to every kink: the metres next to it are blurred by as
+// much as the kinks stray, light from all sides there.
+#include "bindless.glsl"
+#include "light.glsl"
+#include "sky/bolt.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { SkyBuf b; int dst, stroke; } pc;
+void main() {
+  skySetup(pc.b); ivec2 c = ivec2(gl_GlobalInvocationID.xy); if (c.x >= TAB || c.y >= TAB) return; vec2 q = vec2(c) / float(TAB - 1); float y = TAB_H * q.y * q.y, r0 = TAB_R * q.x * q.x, r = sqrt(sq(r0) + sq(boltAxis3(pc.stroke, y).z)); Wave w = SKY.s[pc.stroke].wave; BoltSegs g = SKY.s[pc.stroke].coarse;
+  for (int part = 0; part < 2; part++) {
+    vec3 E = vec3(0), J = vec3(0); int k0 = part == 0 ? 0 : SKY_AIR, k1 = part == 0 ? SKY_AIR : SKY_AIR + SKY_IN;
+    if (part == 1 || SKY.s[pc.stroke].air != 0) for (int k = k0; k < k1; k++) {
+      BoltSeg s = g.s[k]; float a = s.a.y - y, b = s.b.y - y; if (b - a < .5) continue; float ra = sqrt(r * r + a * a), rb = sqrt(r * r + b * b), f0 = 3 * s.sa + ra, f1 = 3 * s.sb + rb; vec3 e = waveMean(w, min(f0, f1), max(max(f0, f1), min(f0, f1) + 4)) * s.wa * distance(s.a, s.b) / (b - a); if (e.r + e.g + e.b <= 0) continue;
+      E += e * ((atan(b / r) - atan(a / r)) / r); J += vec3((b / rb - a / ra) / r, 1 / rb - 1 / ra, 1) * vec3(lum(e), lum(e), 0); }     // of light on its way outwards and up (from below)
+    J.x *= r0 / r; J.xy /= max(lum(E), 1e-20); imageStore(I2A[pc.dst], ivec3(c, part * 2), vec4(E, 1)); imageStore(I2A[pc.dst], ivec3(c, part * 2 + 1), vec4(J.xy, 0, 0));
+  }
+}

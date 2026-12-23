@@ -1,0 +1,16 @@
+#version 460
+// The farthest of every square of k x k texels: what lies behind it is hidden. kind 0: of the picture's depth; 1: of the lamp's shadow cube;
+// 2: of the picture's depth for what is seen in the water. Where no water is seen that is 0. Where the water mirrors well the depth is the way
+// to what is seen in it; where it mirrors little the depth is the water's own, and an image could be anywhere.
+#include "scene.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { int src, dst, k, kind; ParamBuf b; } pc;
+Params P;
+void main() {
+  ivec3 p = ivec3(gl_GlobalInvocationID); float m = 0; const bool cube = pc.kind == 1; ivec2 lo = p.xy * pc.k, hi = min(lo + pc.k, cube ? imageSize(I2A[pc.src]).xy : imageSize(I2[pc.src])); if (pc.kind == 2) P = pc.b.p;
+  for (int y = lo.y; y < hi.y; y++) for (int x = lo.x; x < hi.x; x++) {
+    float z = cube ? imageLoad(I2A[pc.src], ivec3(x, y, p.z)).r : imageLoad(I2[pc.src], ivec2(x, y)).r;
+    if (pc.kind == 2) { vec2 q = (vec2(x, y) + .5) / vec2(P.w, P.h) * 2 - 1; float down = P.up.y * q.y * P.ty - P.fwd.y - P.right.y * q.x * P.tx, w = down > 1e-5 ? P.pos.y / down : 1e30; z = z < w * .99 ? 0. : z < w * 1.02 ? 1e30 : z; }
+    m = max(m, z); }
+  if (cube) imageStore(I2A[pc.dst], p, vec4(m)); else imageStore(I2[pc.dst], p.xy, vec4(m));
+}

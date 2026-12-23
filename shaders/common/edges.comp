@@ -1,0 +1,17 @@
+#version 460
+// Lists the pixels that need more rays: silhouettes, creases, hard edges of light. See src/core/aa.h. An id of ~0 says: none here, whatever it looks like.
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { PU list; int hdr, id, w, h; float exposure, contrast, edge; } pc;
+float light(ivec2 p) { return lum(texelFetch(T2[pc.hdr], p, 0).rgb) * pc.exposure; }
+float tone(float l) { return sqrt(l / (.18 + l)); }
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy), hi = ivec2(pc.w, pc.h) - 1; if (any(greaterThan(p, hi))) return;
+  uint a = texelFetch(T2U[pc.id], p, 0).r; vec3 n = octD(vec2(a & 4095u, a >> 12 & 4095u) / 4095. * 2 - 1); if (a >> 24 == 255u && a != AA_BLURRED) return;      // object 255: smooth already, whatever its contrast
+  float lo = light(p), up = lo; bool e = false, cut = false;      // cut: something sharp beside something blurred. The lens brings other light there than is seen here, so these always count
+  for (int k = 0; k < 8; k++) {
+    int j = k < 4 ? k : k + 1; ivec2 q = clamp(p + ivec2(j % 3 - 1, j / 3 - 1), ivec2(0), hi); uint b = texelFetch(T2U[pc.id], q, 0).r; if (b >> 24 == 255u && b != AA_BLURRED) continue;
+    if (a >> 24 != b >> 24 || dot(n, octD(vec2(b & 4095u, b >> 12 & 4095u) / 4095. * 2 - 1)) < .8) e = true; if ((a == AA_BLURRED) != (b == AA_BLURRED)) cut = true; float l = light(q); lo = min(lo, l); up = max(up, l); }
+  float d = tone(up) - tone(lo); if (tone(up) < .03 && !cut) return;  // black on black
+  if (cut || (a == AA_BLURRED && !e ? up > 3 * lo + .3 : d > (e ? pc.edge : pc.contrast))) { uint k = atomicAdd(pc.list.v[3], 1u); pc.list.v[4 + k] = uint(p.x) | uint(p.y) << 16; atomicMax(pc.list.v[0], k / 64u + 1u); }
+}

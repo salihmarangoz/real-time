@@ -1,0 +1,67 @@
+#version 460
+// The picture of the cloud: every ray is marched through both storeys. Steps grow with the distance and the integral over each is closed, so nothing has to be dithered
+#include "tops.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { TopsBuf b; int dst; } pc;
+const float SIGMA = 8.;                                // extinction per km of the densest cloud, for light that has forgotten its direction
+vec2 along, side;                                      // the ray's way over the map and across it
+
+vec3 lamps(vec3 p) {                                   // the glow of all flashes at a place inside the cloud, from their boxes of light
+  vec3 s = vec3(0); for (int i = 0; i < K.nLit; i++) { vec3 u = (p - K.lit[i].lo) * K.lit[i].inv; if (any(lessThan(u, vec3(0))) || any(greaterThan(u, vec3(1)))) continue; vec3 e = smoothstep(vec3(0), vec3(.12, .12, .02), min(u, 1 - u)); s += tex3l(K.lit[i].tex, CLAMP, u, 0).rgb * (e.x * e.y); } return s;
+}
+vec3 streetGlow(vec2 q) {                              // what the lamps of the towns below throw up here, spread over some kilometres
+  vec2 l = K.mid + vec2(q.x / cos(K.mid.y + q.y / 6371), q.y) / 6371, u = vec2(l.x - K.region.x, K.region.w - l.y) / (K.region.zw - K.region.xy); return vec3(1., .50, .17) * (tex2l(K.tCity, CLAMP, u, 3.4).r * 655.35 * .022 * K.city);
+}
+vec4 fibres(vec2 q, float u, float w, float l) {       // the wind changes with height and has bent them. w: width of a pixel, l: length of a step on the map
+  return tex2g(K.tFibre, ANISO, (q + (u - .4) * vec2(.30, -.19)) / K.sizeFibre + .5, side * (w / K.sizeFibre), along * (max(l, w) / K.sizeFibre));
+}
+// Density of one storey at p; fold: how deep a crease light sees there. w: width of a pixel, l: of a step on the map, lw: size of the smallest things a step can show
+float part(vec4 m, vec3 p, float w, float l, float lw, out float fold) {
+  float u = m.x - p.z; fold = 0; if (u <= 0 || u >= max(m.y, VEIL)) return 0.; vec2 g = hair(fibres(p.xy, u, w, l), u); float r = veil(m, u, g.y); if (u >= m.y) return r;
+  vec2 calm = tex3l(K.tNoise, REPEAT, vec3(p.xy / 37, p.z / 9), log2(max(lw, .01) * 9)).gb; float deep = carve(m, p, lw, g.x, mix(.45, 1.3, smoothstep(.36, .62, calm.y)), fold), near = smoothstep(.16, .03, lw), detail = 1;
+  if (near > 0) { vec3 q = vec3(dot(p.xy, vec2(.85, -.53)), .45 * dot(p.xy, vec2(.53, .85)), p.z); float f = tex3l(K.tNoise, REPEAT, q / 1.5 + .23 * g.x, log2(max(lw, .004) * 85)).a - .5; fold -= .20 * near * f; detail = 1 + 1.3 * near * f; }      // wisps, or cloud near the camera would look out of focus
+  return r + detail * body(m, u, u - deep, g.x) * mix(.28, 1., smoothstep(.36, .60, calm.x));      // layers of thinner and of closer cloud
+}
+float rhoAt(vec3 p, float w) { float f; return (part(storey(K.tHigh, p.xy, w), p, w, w, w, f) + part(storey(K.tLow, p.xy, w), p, w, w, w, f)) * SIGMA; }
+
+vec3 redLight(vec3 p, float sky) {                     // of the rings and the sprites, as late as light needs to come down from them; it lies on what stands out
+  vec3 s = vec3(0); for (int r = 0; r < K.nRed; r++) { vec4 a = K.red[r], b = K.redAt[r]; vec2 v = p.xy - a.xy; float x = dot(v, v) + b.x, late = a.z - sqrt(x); if (late > 0) s += a.w * smoothstep(0., b.y, late) * exp(-late / b.z) * pow(b.x / x, b.w); }
+  return s * vec3(1, .17, .12) * min(sky * sky, .9 * sky + .15);
+}
+// A flash's own light on its way over the tops: a hot white edge, a cool envelope behind it, dark after that; here strong, there nearly lost, as the cloud on its way lets it through. All three are integrated over the shutter. The cloud weakens it on
+// three stretches towards the flash; a part of it has wandered and knows little of shadows. slope: how steeply the ray meets the cloud, or the edge would get finer than a pixel
+vec3 runningLight(vec3 p, float rho, float w, float lw, float stride, float slope) {
+  vec3 sum = vec3(0); for (int r = 0; r < K.nFar; r++) {
+    vec3 v = K.far[r].xyz - p; float x = length(v), late = K.far[r].w - x, gone = max(late - K.smear, 0.); if (late <= 0 || late > 40) continue; v /= x;
+    float E = K.farAt[r].x / K.smear * smoothstep(3., 26., x) * pow(30 / (x + 30), 1.1) * rho / (rho + .30) * mix(.25, 1.3, smoothstep(.38, .60, tex3l(K.tNoise, REPEAT, vec3(p.xy / 19, .6), 0).g)), wide = .55 + 1.5 * w / max(slope, .03), s1 = max(.18, 1.3 * stride), s2 = max(.5, 2.5 * s1);
+    float tau = .55 * s1 * rhoAt(p + v * s1, max(lw, .5 * s1)) + .45 * s2 * rhoAt(p + v * s2, .4 * s2) + .4 * rhoAt(p + v * 3 * s2, .9 * s2);
+    sum += (vec3(.97, .98, 1.) * (7 * (exp(-gone / wide) - exp(-late / wide))) + vec3(.52, .66, 1.) * (4 * (exp(-gone / 2.6) - exp(-late / 2.6))) + vec3(.34, .56, 1.) * (1.6 * (exp(-gone / 6) - exp(-late / 6)))) * (E * (.65 * exp(-tau) + .35 * exp(-.25 * tau))); }
+  return sum;
+}
+
+void main() {
+  K = pc.b.t; ivec2 c = ivec2(gl_GlobalInvocationID.xy); if (c.x >= K.w || c.y >= K.h) return; vec2 q = (vec2(c) + .5) / vec2(K.w, K.h) * 2 - 1; vec3 o = K.pos, d = normalize(K.fwd + K.right * (q.x * K.tx) - K.up * (q.y * K.ty));
+  // altitude along the ray: o.z + d.z t + A t^2, the last term for the roundness of the Earth. From the highest top to the lowest cloud
+  float A = (1 - d.z * d.z) / (2 * (6371 + o.z)), D = d.z * d.z - 4 * A * (o.z - ZTOP), E = d.z * d.z - 4 * A * (o.z - ZLOW); if (D <= 0 || d.z >= 0) { imageStore(I2[pc.dst], c, vec4(0, 0, 0, 1)); return; }
+  D = sqrt(D); float t = 2 * (o.z - ZTOP) / (-d.z + D), t1 = min(E > 0 ? 2 * (o.z - ZLOW) / (-d.z + sqrt(E)) : (-d.z + D) / (2 * A), 460.), h = length(d.xy), rho0 = 0, slow = 0, last = t, T = 1; vec3 L = vec3(0), S0 = vec3(0); along = d.xy / max(h, 1e-4); side = vec2(-along.y, along.x);
+  // All rays stop at the same distances, 1 + GROW apart: their errors are alike, so that no pattern of steps can be seen
+  const float GROW = 2.4 * K.px; int n = int(ceil(log(t) / GROW)), jump = 1; t = exp(n * GROW);
+  for (int i = 0; i < 420 && t < t1 && T > .012; i++) {
+    vec3 p = vec3(o.xy + d.xy * t, o.z + d.z * t + A * t * t), S = vec3(0); float w = t * K.px, fine = t * GROW, rho = 0; int go = T > .5 ? 1 : T > .2 ? 2 : 4;
+    vec4 a = storey(K.tHigh, p.xy, w), b = p.z > 11.5 ? vec4(11, 0, 0, 0) : storey(K.tLow, p.xy, w); float ua = a.x - p.z, ub = b.x - p.z; bool inA = ua > 0 && ua < max(a.y, a.z > 0 ? VEIL : 0.), inB = ub > 0 && ub < max(b.y, b.z > 0 ? VEIL : 0.);
+    if (inA || inB) {
+      float stride = fine * go, wf = w * (1 + 1.6 * smoothstep(.03, .11, w)), lw = max(wf, stride * .3), fold = 0, f = 0; if (inA) rho = part(a, p, wf, stride * h * .5, lw, fold); if (inB) { rho += part(b, p, wf, stride * h * .5, lw, f); if (!inA) fold = f; }
+      if (rho > 1e-5) {
+        float below = inA ? max(a.y - ua, 0.) + b.y : max(b.y - ub, 0.), sky = exp(-1.4 * fold - (inB ? 1.2 * a.y : 0.) - .5 * max((inA ? ua : ub) - fold, 0.) + clamp(1.6 * (a.x - storey(K.tHigh, p.xy, 9.).x), -1.6, 1.2));      // light from above: less in the folds, more on what stands out
+        S = lamps(p) * (.74 * exp(2.05 * (fold - .56)) + .26); S = S * mix(vec3(.74, .85, 1.), vec3(1), smoothstep(.1, 1.3, S.g)) + K.sky * sky + streetGlow(p.xy) * .10 * exp(-below) + redLight(p, sky) + runningLight(p, rho, w, lw, stride, -(d.z + 2 * A * t)); }      // light from inside comes out of the creases, heads stand dark before it; a quarter has wandered so far that it knows no folds. Strong light is white, weak light blue
+      rho *= SIGMA; }
+    if (rho > 0 && rho0 <= 0 && jump > 1) { slow = t; n -= jump - 1; jump = 1; t = exp(n * GROW); last = t - fine; continue; }      // met the cloud with a long stride: go back and come in slowly
+    if (rho + rho0 > 0) { float k = T * (1 - exp(-.5 * (rho + rho0) * (t - last))); L += k * (rho * S + rho0 * S0) / (rho + rho0); T -= k; }
+    rho0 = rho; S0 = S; last = t; jump = go;
+    if (!inA && !inB && t >= slow) {                    // in the open: down to the next top, or as far as a coarse look at the maps finds nothing
+      float gap = min(ua < 0 ? -ua : 1e3, ub < 0 ? -ub : 1e3), far = clamp(.05 * t, .5, 8.), ds; vec2 q = p.xy + d.xy * (.5 * far); vec4 ac = storey(K.tHigh, q, 2 * far), bc = storey(K.tLow, q, 2 * far);
+      if (ua > 0 && ac.z > .002 && p.z > ac.x - (ac.y > .002 ? 7 : VEIL + .5) || ub > 0 && bc.z > .002) ds = 0; else ds = gap > 1e2 ? far : gap / (abs(d.z) + .45) * .8;
+      jump = max(1, int(log(1 + ds / t) / GROW)); }
+    n += jump; t = exp(n * GROW); }
+  if (T < .02) { L /= 1 - T; T = 0; } imageStore(I2[pc.dst], c, vec4(L, T));
+}

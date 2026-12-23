@@ -1,0 +1,29 @@
+#version 460
+// The vapour as this frame's camera sees it from inside, at half size: light and what is left of what lies behind; how far away it is on
+// average; and how much of every channel comes through it. All rays are sampled at the same distances, the shorter apart the nearer, for
+// neighbours must err alike: steps of their own would draw contour lines, like wood. Between two samples density and light are linear and
+// the loss is exact, so that no slices show; nothing is random.
+#include "bindless.glsl"
+#include "light.glsl"
+#include "sky/bolt.glsl"
+#include "sky/cloud.glsl"
+#include "sky/vapour.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { SkyBuf b; VapourBuf v; int dst, front, air, thread, glow, from, w, h; vec3 pos, fwd, right, up; float tx, ty; } pc;
+const float STEP = 1.6, WIDER = .005;                        // the first step in metres, and how much longer each is than the one before
+float depthOf(float k) { return STEP / WIDER * (exp2(k * log2(1 + WIDER)) - 1); }
+void main() {
+  skySetup(pc.b); VP = pc.v; ivec2 px = ivec2(gl_GlobalInvocationID.xy); if (px.x >= pc.w || px.y >= pc.h) return; vec2 uv = (vec2(px) + .5) / vec2(pc.w, pc.h), q = uv * 2 - 1; vec3 o = pc.pos, d = normalize(pc.fwd + pc.right * q.x * pc.tx - pc.up * q.y * pc.ty);
+  vec3 hi = VP.lo + VP.cell * vec3(VP.n), a = (VP.lo - o) / d, b = (hi - o) / d, mn = min(a, b), mx = max(a, b); float t = max(max(mn.x, mn.y), max(mn.z, .5)), t1 = min(mx.x, min(mx.y, mx.z)), left = 1, fs = 0, fw = 0; vec3 got = vec3(0), S0 = vec3(0); vec4 thread = vec4(1), at = vec4(1e9);
+  for (int i = 0; i < SKY.live; i++) { float dh = max(dot(d.xz, d.xz), 1e-5), s = max(dot(SKY.s[i].foot.xz - o.xz, d.xz) / dh, 0.); for (int j = 0; j < 3; j++) s = max(dot(boltAxis(i, o.y + d.y * s) - o.xz, d.xz) / dh, 0.); at[i] = s; }      // where the ray passes the channels
+  float px_ = 2 * pc.ty / pc.h, r0 = 0, n = floor(log2(1 + t * WIDER / STEP) / log2(1 + WIDER)); bool lit = false; t = depthOf(n);
+  for (int k = 0; k < 700 && t < t1 && left > .01; k++) {
+    vec2 near = tex3l(VP.shape, BORDER0, (o + d * t - VP.lo) / (VP.cell * vec3(VP.n)), 3).xy; float ds = STEP + WIDER * t; n += near.x > 0 ? 1 : max(floor((near.y > 0 ? min(8 + .03 * t, 50.) : 50) / ds), 1.);      // the third mip knows what lies within 50 m
+    ds = depthOf(n) - t; t += ds; vec3 p = o + d * t; float r = vapour(p, max(px_ * t, ds * mix(.8, .3, smoothstep(100., 1300., t)))), m = .5 * (r + r0); if (m > 0) { vec3 cell = vec3(uv, (glowCell(t) + .5) / GLOW_N), S = tex3l(pc.glow, CLAMP, cell, 0).rgb;
+      if (r > .02 && near.x > 0 && left > .05) { vec3 l = -tex3l(pc.from, CLAMP, cell, 0).xyz; float share = min(length(l), 1.); l /= max(share, 1e-3); float more = vapour(p + l * 9, 7.) * 16 + vapour(p + l * 28, 14.) * 24 - vapour(p + l * 20, 60.) * 40; S *= mix(1., exp(-clamp(1.8 * more * THICK, -1.2, 2.5)), share); } if (!lit) { S0 = S; lit = true; } float A = 1 - exp(-m * THICK * ds); got += (S + S0) * (.5 * A * left); fs += t * A * left; fw += A * left; for (int i = 0; i < SKY.live; i++) thread[i] = at[i] > t ? left * (1 - A) : at[i] > t - ds ? left * exp(-m * THICK * (at[i] - t + ds)) : thread[i]; left *= 1 - A; S0 = S; } else lit = false;
+    r0 = r;
+  }
+  left = max(left - .01, 0) / .99; thread = max(thread - .01, 0) / .99; for (int i = 0; i < SKY.live; i++) if (SKY.s[i].core <= 0) thread[i] = 0;
+  float far = fw > 1e-3 ? fs / fw : 1e9; if (VP.kind == 1 && left > .02) { float f, T = 1; vec3 L = vec3(0); cloudFrom = t1; clouds(o, d, 40000., 0, px_, L, T, f); got += left * L; if (T < .5) far = min(far, f); for (int i = 0; i < SKY.live; i++) if (at[i] > f) thread[i] *= T; left *= T; }
+  if (any(isnan(got)) || any(isinf(got))) got = vec3(0); imageStore(I2[pc.dst], px, vec4(got, left)); imageStore(I2[pc.front], px, vec4(far)); imageStore(I2[pc.air], px, vec4(0, 0, 0, 1)); imageStore(I2[pc.thread], px, thread);
+}

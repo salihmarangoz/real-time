@@ -1,0 +1,11 @@
+#version 460
+// Lists the craft's pixels that need more rays: its outline always, folds, bolts and glints where there is light to see them by. Bit 15: an edge, not only a glint
+#include "witness.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { WitnessBuf b; int src, id; PU list; float contrast; } pc;
+float tone(vec4 c) { float l = lum(c.rgb) * W.exposure; return sqrt(l / (.18 + l)); }
+void main() {
+  WB = pc.b; W = WB.w; ivec2 p = ivec2(gl_GlobalInvocationID.xy), hi = ivec2(W.w, W.h) - 1; if (any(greaterThan(p, hi))) return; uint a = texelFetch(T2U[pc.id], p, 0).r; vec3 n = octD(vec2(a & 4095u, a >> 12 & 4095u) / 4095. * 2 - 1); vec4 c = texelFetch(T2[pc.src], p, 0); float t0 = tone(c), lo = t0, up = t0; bool e = false, rim = false;
+  for (int k = 0; k < 8; k++) { int j = k < 4 ? k : k + 1; ivec2 q = clamp(p + ivec2(j % 3 - 1, j / 3 - 1), ivec2(0), hi); uint b = texelFetch(T2U[pc.id], q, 0).r; if ((a == 0u) != (b == 0u)) rim = true; if (a >> 24 != b >> 24 || dot(n, octD(vec2(b & 4095u, b >> 12 & 4095u) / 4095. * 2 - 1)) < .9) e = true; float t = tone(texelFetch(T2[pc.src], q, 0)); lo = min(lo, t); up = max(up, t); }
+  if (rim || up > .03 && up - lo > (e ? .02 : pc.contrast)) { uint k = atomicAdd(pc.list.v[3], 1u); pc.list.v[4 + k] = uint(p.x) | uint(p.y) << 16 | (rim || e ? 32768u : 0u); atomicMax(pc.list.v[0], k / 64u + 1u); }
+}

@@ -1,0 +1,12 @@
+#version 460
+// The shutter is open for three fifths of a picture: whatever stands there is drawn out along the way it goes in that time. Nothing but the camera moves,
+// so the depth and a second camera, half that time later, tell the way exactly
+#include "witness.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { WitnessBuf b; int src, depth, dst; } pc;
+void main() {
+  WB = pc.b; W = WB.w; ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W.w || p.y >= W.h) return; vec2 size = vec2(W.w, W.h), uv = (vec2(p) + .5) / size, s = uv * 2 - 1;
+  float z = texelFetch(T2[pc.depth], p, 0).r; vec3 e = W.fwd + W.right * s.x * W.tx - W.up * s.y * W.ty, q = z > 1e29 ? e : W.pos + e * z - W.pos1;
+  vec2 v = vec2(dot(q, W.right1) / W.tx1, -dot(q, W.up1) / W.ty1) / max(dot(q, W.fwd1), 1e-4) * .5 + .5 - uv; int n = clamp(int(length(v * size) * 1.6 + .6), 1, 32); vec3 c = vec3(0);
+  for (int i = 0; i < n; i++) c += tex2l(pc.src, CLAMP, uv + v * ((i + .5) / n * 2 - 1), 0).rgb; imageStore(I2[pc.dst], p, vec4(c / n, 1));
+}

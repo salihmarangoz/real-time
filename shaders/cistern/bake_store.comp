@@ -1,0 +1,16 @@
+#version 460
+// Histogram buffer -> impulse response atlas (four bins to a texel), with a light spatial filter inside each chart
+#include "scene.glsl"
+layout(local_size_x = 64) in;
+struct Texel { vec3 p; uint n; uint xy; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer Texels { Texel t[]; };
+layout(push_constant, scalar) uniform PC { Texels tex; PF hist; PV4 dir; PU index; vec3 L; int atlas, dist, dirs, w, h; uint count; float scale; } pc;
+void main() {
+  uint k = gl_GlobalInvocationID.x; if (k >= pc.count) return; Texel t = pc.tex.t[k]; ivec2 c = ivec2(t.xy & 65535u, t.xy >> 16); vec3 n = unpackN(t.n);
+  uint nb[25]; float wt[25]; int m = 0; float sum = 0;
+  for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) { ivec2 q = c + ivec2(x, y); if (q.x < 0 || q.y < 0 || q.x >= pc.w || q.y >= pc.h) continue; uint j = pc.index.v[q.y * pc.w + q.x]; if (j == ~0u) continue; Texel o = pc.tex.t[j]; float d = length(o.p - t.p); if (d > 1.) continue;
+    float w = exp(-.5 * float(x * x + y * y) / 1.4) * pow(max(0., dot(unpackN(o.n), n)), 6.); if (w < .01) continue; nb[m] = j; wt[m++] = w; sum += w; }
+  for (int l = 0; l < IRL; l++) { vec4 v = vec4(0); for (int i = 0; i < m; i++) { uint b = nb[i] * BINS + l * 4; v += wt[i] * vec4(pc.hist.v[b], pc.hist.v[b + 1], pc.hist.v[b + 2], pc.hist.v[b + 3]); } imageStore(I2A[pc.atlas], ivec3(c, l), v * (pc.scale / sum) * sq(max(length(t.p - pc.L), .5))); }    // times r^2: keeps the range small
+  vec4 D = vec4(0); for (int i = 0; i < m; i++) D += wt[i] * pc.dir.v[nb[i]]; imageStore(I2[pc.dirs], c, vec4(D.xyz / max(D.w, 1e-9), 1));
+  imageStore(I2[pc.dist], c, vec4(length(t.p - pc.L)));
+}

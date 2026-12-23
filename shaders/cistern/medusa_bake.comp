@@ -1,0 +1,50 @@
+#version 460
+// Light on the Medusa block for a source that stands still, per vertex. Only the emission changes from frame to frame, so
+// everything slow is done once: how much of the source a point sees, what the marble spreads under its skin, and what arrives
+// by bouncing, over the extra path (so it can come late). All in units of the source's light at that distance.
+#include "scene.glsl"
+#include "medusa_head.glsl"
+layout(local_size_x = 64) in;
+layout(push_constant, scalar) uniform PC { HeadBuf h; vec3 L; float radius; uint first, count; int mode, pass; PU tmp; } pc;     // mode 0: visibility, 1: spread, 2: bounces (pass 0, then 1 adds the second)
+
+rayQueryEXT q;
+bool blocked(vec3 o, vec3 d, float t) { rayQueryInitializeEXT(q, AS[HD.tlas], gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, 255, o, 0, d, t); rayQueryProceedEXT(q); return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT; }
+vec2 disk(uint i, uint n) { float r = sqrt((float(i) + .5) / float(n)), a = float(i) * 2.39996323; return r * vec2(cos(a), sin(a)); }
+vec4 vis4(uint u) { return unpackUnorm4x8(u); }
+// light arriving at a point with normal n: straight, and by way of the water (path of the second minus the first in .z)
+vec3 arrive(vec3 p, vec3 n, vec2 vis) {
+  vec3 l = pc.L - p, m = vec3(pc.L.x, -pc.L.y, pc.L.z) - p; float r = length(l), r2 = length(m); l /= r; m /= r2; return vec3(max(dot(n, l), 0.) * vis.x, max(dot(n, m), 0.) * vis.y * fresnel(max(-m.y, 0.), IOR), r2 - r);
+}
+void main() {
+  HD = pc.h.h; uint k = pc.first + gl_GlobalInvocationID.x; if (k >= pc.first + pc.count) return; HeadV h = HD.v.v[k]; vec3 n = turn(unpackN(h.n)), p = hallOf(h.p), o = p + n * 1.2e-3; bool below = p.y < 0;
+  if (pc.mode == 0) {
+    vec3 l = normalize(pc.L - p); mat3 B = basis(l); float a = 0, b = 0, c = 0; const uint N = 48, M = 96;
+    for (uint i = 0; i < N; i++) { vec2 e = disk(i, N) * pc.radius; vec3 s = pc.L + B[0] * e.x + B[1] * e.y - o; float r = length(s); s /= r; if (dot(s, n) > 0 && !blocked(o, s, r)) a++; }
+    if (!below) { vec3 m = normalize(vec3(pc.L.x, -pc.L.y, pc.L.z) - p); mat3 C = basis(m); for (uint i = 0; i < N; i++) { vec2 e = disk(i, N) * (pc.radius + .06); vec3 s = vec3(pc.L.x, -pc.L.y, pc.L.z) + C[0] * e.x + C[1] * e.y - o; float r = length(s); s /= r; if (dot(s, n) <= 0 || s.y > -1e-3) continue; float t = o.y / -s.y; vec3 w = o + s * t; if (!blocked(o, s, t) && !blocked(w + vec3(0, 1e-3, 0), vec3(s.x, -s.y, s.z), r - t)) b++; } }
+    mat3 D = basis(n); for (uint i = 0; i < M; i++) { vec2 e = disk(i, M); vec3 s = D * vec3(e, sqrt(max(0., 1 - dot(e, e)))); rayQueryInitializeEXT(q, AS[HD.tlas], gl_RayFlagsOpaqueEXT, 255, o, 0, s, .35); rayQueryProceedEXT(q); c += rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 1. : sq(rayQueryGetIntersectionTEXT(q, true) / .35); }
+    HD.v.v[k].vis = packUnorm4x8(vec4(a / N, b / N, c / M, 0)); return;
+  }
+  if (pc.mode == 1) {                                  // light that enters the marble near by and comes out here: red goes farthest
+    const uint N = 112; const vec3 D = vec3(.0125, .0078, .0048); vec3 s = vec3(0), w = vec3(0); mat3 B = basis(n);
+    for (uint i = 0; i < N; i++) { vec2 e = disk(i, N); e *= .052 * length(e); vec3 f = p + n * .030 + B[0] * e.x + B[1] * e.y; rayQueryInitializeEXT(q, AS[HD.tlas], gl_RayFlagsOpaqueEXT, 255, f, 0, -n, .075); rayQueryProceedEXT(q); if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) continue;
+      uvec3 id = HD.i.t[rayQueryGetIntersectionPrimitiveIndexEXT(q, true)]; vec2 bc = rayQueryGetIntersectionBarycentricsEXT(q, true); vec3 g = vec3(1 - bc.x - bc.y, bc), z = f - n * rayQueryGetIntersectionTEXT(q, true), m = normalize(turn(unpackN(HD.v.v[id.x].n) * g.x + unpackN(HD.v.v[id.y].n) * g.y + unpackN(HD.v.v[id.z].n) * g.z));
+      vec4 v = vis4(HD.v.v[id.x].vis) * g.x + vis4(HD.v.v[id.y].vis) * g.y + vis4(HD.v.v[id.z].vis) * g.z; vec3 E = arrive(z, m, v.xy); float r = max(length(z - p), 1e-3), j = length(e) + 2e-3; vec3 R = (exp(-r / D) + exp(-r / (3 * D))) / (D * r) * j; s += R * (E.x + E.y); w += R; }                        // j: the samples lie denser in the middle
+    HD.v.v[k].spread = pack3(s / max(w, vec3(1e-6))); return;
+  }
+  // bounces: the same directions for every vertex, so there is no noise, only a very faint pattern
+  float H[HBINS]; for (int i = 0; i < HBINS; i++) H[i] = 0; const uint N = 1400; float r0 = length(pc.L - p); const float RHO_H = .52;
+  if (!below || p.y > -.12) for (uint i = 0; i < N; i++) {
+    float y = 1 - (float(i) + .5) * 2 / float(N), ph = float(i) * 2.39996323, r = sqrt(1 - y * y); vec3 d = vec3(cos(ph) * r, y, sin(ph) * r); float c = dot(d, n); if (c <= 0) continue; vec3 a = o; float len = 0, T = c * 4 / float(N);
+    for (int s = 0; s < 2; s++) {
+      rayQueryInitializeEXT(q, AS[HD.tlas], gl_RayFlagsOpaqueEXT, 255, a, 0, d, 2.2); rayQueryProceedEXT(q); bool hit = rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT; float t = hit ? rayQueryGetIntersectionTEXT(q, true) : 1e9, tw = d.y < 0 && a.y > 0 ? -a.y / d.y : 1e9;
+      if (tw < t) { if (s == 1 || tw > 2.5) break; T *= fresnel(-d.y, IOR); if (T < 1e-6) break; len += tw; a += d * tw; a.y = 5e-4; d.y = -d.y; continue; }
+      if (!hit) break; len += t; uvec3 id = HD.i.t[rayQueryGetIntersectionPrimitiveIndexEXT(q, true)]; vec2 bc = rayQueryGetIntersectionBarycentricsEXT(q, true); vec3 g = vec3(1 - bc.x - bc.y, bc), z = a + d * t; HeadV A = HD.v.v[id.x], B = HD.v.v[id.y], C = HD.v.v[id.z];
+      vec3 m = normalize(turn(unpackN(A.n) * g.x + unpackN(B.n) * g.y + unpackN(C.n) * g.z)); if (dot(m, d) > 0) break;
+      vec4 v = vis4(A.vis) * g.x + vis4(B.vis) * g.y + vis4(C.vis) * g.z; vec3 E = arrive(z, m, v.xy); float dr = length(pc.L - z) - r0 + len;
+      for (int u = 0; u < 2; u++) { float e = (u == 0 ? E.x : E.y) * T * RHO_H, x = clamp(hBin(max(dr + (u == 0 ? 0. : E.z), 0.)), 0., HBINS - 1.001); int b = int(x); H[b] += e * (1 - fract(x)); H[b + 1] += e * fract(x); }
+      if (pc.pass == 1) for (int j = 0; j < HBINS; j++) { float e = 0; vec2 ha = unpackHalf2x16(pc.tmp.v[id.x * 8 + (j >> 1)]), hb = unpackHalf2x16(pc.tmp.v[id.y * 8 + (j >> 1)]), hc = unpackHalf2x16(pc.tmp.v[id.z * 8 + (j >> 1)]); e = (ha[j & 1] * g.x + hb[j & 1] * g.y + hc[j & 1] * g.z) * T * RHO_H; float x = clamp(hBin(max(dr + hEdge(float(j)), 0.)), 0., HBINS - 1.001); int b = int(x); H[b] += e * (1 - fract(x)); H[b + 1] += e * fract(x); }
+      break;
+    }
+  }
+  for (int i = 0; i < 8; i++) { uint u = packHalf2x16(vec2(H[i * 2], H[i * 2 + 1])); if (pc.pass == 0) pc.tmp.v[k * 8 + i] = u; else HD.v.v[k].ir[i] = u; }
+}

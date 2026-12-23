@@ -1,0 +1,79 @@
+#version 460
+// Camera motion blur (modes 4, 5, 0) and depth of field from the depth image: half-size picture with the circle of confusion in
+// an image of its own (1), gathered over the aperture in two layers, behind and in front of the focus (2), the first put under
+// the sharp parts, the second over everything (3). With pc.apart (the exposure; 0: off) alpha is the share of a pixel that something
+// nearly sharp covers, the colour only that of this share, and the rest gets the background as the lens blurs it.
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC {
+  vec3 pos, fwd, right, up, pos0, fwd0, right0, up0; float tx, ty;       // camera at shutter close, and at shutter open
+  int src, depth, dst, mode; float lens, focus, maxPx; int w, h, half_; uint frame; int over, coc, front; float apart;
+} pc;
+#define TILE (32 * int(ceil(UNIT)))                        // of the motion blur: half of the longest smear has to fit in, and that is a share of the picture (post.cpp has it, too)
+vec2 R; const float FAR = 4.5;                             // what is blurred by more pixels is background for the nearly sharp
+vec4 pick(ivec2 q) { vec4 c = texelFetch(T2[pc.src], clamp(q, ivec2(0), ivec2(pc.w, pc.h) - 1), 0); c.a = pc.apart > 0 ? sat(c.a) : 1; return c; }
+vec4 pick(vec2 uv) { vec4 c = tex2l(pc.src, CLAMP, uv, 0); if (pc.apart <= 0 || c.a > .999) c.a = 1; else c = pick(ivec2(uv * R)); return c; }
+float depthAt(vec2 uv) { return tex2l(pc.depth, NEAREST, uv, 0).r; }
+float nearAt(vec2 uv) { vec4 g = textureGather(sampler2D(T2[pc.depth], SMP[NEAREST]), uv); return min(min(min(g.x, g.y), min(g.z, g.w)), 1e6); }          // the nearest of the four around
+float cocPx(float d) { return clamp(.5 * pc.lens * (d - pc.focus) / (max(d, 1e-4) * pc.focus) * R.y * .5 / pc.ty, -pc.maxPx, pc.maxPx); }     // radius; negative: nearer than the focus
+// Samples for the motion blur, sorted by kind: blurred before the focus, nearly sharp, background; between pixels of different kinds each kind is interpolated on its own
+vec4 sum[3]; float on, sharpest, blurriest;              // on: weight of the nearly sharp; then the least blur of the background and the most of the nearly sharp: without a step between them they are one surface
+int kind(ivec2 q, float a) { if (pc.apart <= 0) return 1; float r = cocPx(texelFetch(T2[pc.depth], clamp(q, ivec2(0), ivec2(pc.w, pc.h) - 1), 0).r); if (a == 1 && r < -FAR) return 0; if (a == 1 && r > FAR) { sharpest = min(sharpest, r); return 2; } blurriest = max(blurriest, abs(r)); return 1; }
+void put(ivec2 q, vec4 v, float w) { int k = kind(q, v.a); sum[k] += v * w; if (k == 1) on += w; }
+void put(vec2 uv, float w) {
+  vec4 c = tex2l(pc.src, CLAMP, uv, 0); if (pc.apart <= 0 || c.a > .999) { put(ivec2(uv * R), vec4(c.rgb, 1), w); return; }
+  vec2 g = uv * R - .5, f = fract(g); for (int i = 0; i < 4; i++) { ivec2 o = ivec2(i & 1, i >> 1), q = ivec2(floor(g)) + o; put(q, pick(q), w * (o.x == 1 ? f.x : 1 - f.x) * (o.y == 1 ? f.y : 1 - f.y)); }
+}
+// how far the point seen at uv, d metres away, moved on the screen while the shutter was open, in pixels
+vec2 motion(vec2 uv, float d) {
+  d = min(d, 1e6); vec2 n = vec2(uv.x * 2 - 1, 1 - uv.y * 2); vec3 P = pc.pos + (pc.fwd + pc.right * n.x * pc.tx + pc.up * n.y * pc.ty) * d - pc.pos0; float z = max(dot(P, pc.fwd0), 1e-3);
+  vec2 q = vec2(dot(P, pc.right0) / (z * pc.tx), dot(P, pc.up0) / (z * pc.ty)), v = (vec2(q.x * .5 + .5, .5 - q.y * .5) - uv) * R; float l = length(v); return l > pc.maxPx ? v * (pc.maxPx / l) : v;
+}
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy); R = vec2(pc.w, pc.h); vec2 uv = (vec2(p) + .5) / R;
+  if (pc.mode == 4) {                                    // the fastest motion in each tile; every row looks at other columns, so that no thin upright line slips through
+    vec2 m = vec2(0); for (int i = 0; i < 64; i++) { ivec2 q = p * TILE + (ivec2(i & 7, i >> 3) * 4 + ivec2(i >> 3, i) % 4) * (TILE / 32); if (q.x >= pc.w || q.y >= pc.h) continue; vec2 u = (vec2(q) + .5) / R, v = motion(u, nearAt(u)); if (dot(v, v) > dot(m, m)) m = v; } imageStore(I2[pc.dst], p, vec4(m, 0, 0));
+  } else if (pc.mode == 5) {                             // and in its neighbourhood: that far can something smear into this tile
+    ivec2 hi = textureSize(T2[pc.src], 0) - 1; vec2 m = vec2(0); for (int i = 0; i < 9; i++) { vec2 v = texelFetch(T2[pc.src], clamp(p + ivec2(i % 3, i / 3) - 1, ivec2(0), hi), 0).xy; if (dot(v, v) > dot(m, m)) m = v; } imageStore(I2[pc.dst], p, vec4(m, 0, 0));
+  } else if (pc.mode == 0) { vec4 c = pick(p);           // gather along it: what is in front smears over what's behind it, not the other way round (McGuire et al. 2012)
+    vec2 vn = texelFetch(T2[pc.half_], p / TILE, 0).xy; float l = length(vn);
+    if (l > 1) {
+      float dx = 1e6; for (int i = 0; i < 9; i++) dx = min(dx, texelFetch(T2[pc.depth], clamp(p + ivec2(i % 3, i / 3) - 1, ivec2(0), ivec2(pc.w, pc.h) - 1), 0).r);          // an antialiased edge belongs to what is in front
+      // a pixel that moves itself follows its own direction, as far as the fastest thing around reaches: in a flight that is the way of all that lies there, near or far; every tile has another one, and the seams would show
+      vec2 own = motion(uv, dx); float o = length(own); vn = mix(vn, own * (l / max(o, 1e-3)), smoothstep(.15, .4, o / l)); l = length(vn); int N = clamp(int(l * .7), 8, 32);
+      float hx = max(.5 * length(motion(uv, dx)), .5), j = fract(52.9829189 * fract(dot(vec2(p) + 5.588238 * float(pc.frame & 63), vec2(.06711056, .00583715)))), ws = 1 / hx * float(N) / 40.; sum[0] = sum[1] = sum[2] = vec4(0); on = 0; sharpest = 1e9; blurriest = 0; put(p, c, ws);
+      float da, db = nearAt(uv + vn * ((j - 1) / N - .5) / R), dc = nearAt(uv + vn * (j / N - .5) / R);
+      for (int i = 0; i < N; i++) { float t = (i + j) / N - .5, r = abs(t) * l; vec2 u = uv + vn * t / R; da = db; db = dc; dc = nearAt(u + vn / (N * R)); if (any(greaterThan(abs(u - .5), vec2(.5)))) continue;
+        float dy = min(db, min(da, dc)), hy = max(.5 * length(motion(u, dy)), .5), e = .02 * min(dx, dy), f = sat(1 - (dy - dx) / e), b = sat(1 - (dx - dy) / e);          // the same for the samples, with their neighbours on the line
+        float w = f * sat(1 - r / hy) + b * sat(1 - r / hx) + 2 * (1 - smoothstep(.95 * hy, 1.05 * hy, r)) * (1 - smoothstep(.95 * hx, 1.05 * hx, r)); put(u, w); ws += w; }
+      if (sum[1].a < .004 * ws || sharpest < blurriest + 2 || c.a == 1 && kind(p, 1) == 0) { c = sum[0] + sum[1] + sum[2]; c /= c.a; } else { c = sum[1] / (on + sum[2].a); if (c.a > .996) c /= c.a; } }          // what is nearly sharp smears over the background as a share, too
+    imageStore(I2[pc.dst], p, c);
+  } else if (pc.mode == 1) {                             // four pixels into one; the bright ones don't count for more than they should. Alpha: how many of them are blurred at all, and only their colours are taken: so a sharp lamp never gets into the blur around it, not in the mips either
+    ivec2 hi = ivec2(pc.w, pc.h) - 1; float z[16], co = 1e9; for (int i = 0; i < 16; i++) z[i] = cocPx(texelFetch(T2[pc.depth], clamp(p * 2 + ivec2(i & 3, i >> 2) - 1, ivec2(0), hi), 0).r); vec3 c1 = vec3(0); float ws = 0, U = 0;
+    for (int i = 0; i < 4; i++) { ivec2 o = ivec2(i & 1, i >> 1); int j = 5 + o.x + 4 * o.y; float m = min(abs(z[j]), min(min(abs(z[j - 1]), abs(z[j + 1])), min(abs(z[j - 4]), abs(z[j + 4])))), u = smoothstep(.7, 1.5, m); vec4 k = pick(p * 2 + o); if (k.a < 1) { if (abs(z[j]) > FAR) u = 0; k /= max(k.a, .01); } float w = u / (1 + lum(k.rgb) * .2); c1 += k.rgb * w; ws += w; U += u * .25; if (abs(z[j]) < abs(co)) co = z[j]; }
+    c1 *= U / max(ws, 1e-6); imageStore(I2[pc.dst], p, vec4(c1, U)); imageStore(I2[pc.coc], p, vec4(co * .5, abs(co) * .5 * lum(c1), 0, 0));      // second channel: the radius weighted by light, so that each mip knows how far the light it holds spreads
+  } else if (pc.mode == 2) {                             // the lens, in two layers: what lies in front of the focus covers the rest only by the share of its disc, so that a blurred edge in front is soft
+    vec2 H = vec2((ivec2(pc.w, pc.h) + 1) / 2); uv = (vec2(p) + .5) / H; float c0 = texelFetch(T2[pc.coc], p, 0).r, tot = 2, M = pc.maxPx * .5, a = 0, r = .8; const float STEP = max(.7, M * M * .5 / 200.), LOD = log2(max(1., sqrt(STEP) * 3.2)), NEAR = -.35;      // the lower mips fill the gaps between samples, so that a single bright pixel gives a smooth disc
+    vec3 s = tex2l(pc.half_, CLAMP, uv, 0).rgb; vec4 n = vec4(0), m = tex2l(pc.src, CLAMP, uv, min(LOD, log2(max(abs(c0), 1.)))); if (m.a > .3) s = m.rgb / m.a; if (c0 < NEAR) { n = vec4(s, 1) * min(2 / (PI * c0 * c0), 1.) * smoothstep(1.2, 2.2, -c0); tot = .02; } s *= tot;
+    while (r < M) {
+      float k = cos(PI / 9.) / cos(mod(a, TAU / 9.) - PI / 9.), st = clamp(.16 * r * r, .35, STEP); vec2 o = uv + vec2(cos(a), sin(a)) * r * mix(1., k, .7) / H; float z = tex2l(pc.coc, NEAREST, clamp(o, vec2(0), vec2(1)), 0).r, sr = abs(z), l = min(LOD, log2(max(sr, 1.))), e = max(.7, .5 * exp2(l)); vec4 q = tex2l(pc.src, CLAMP, o, l); vec3 c1 = q.rgb / max(q.a, .02);
+      if (pc.apart > 0) { vec2 g = min(o, 1 - o) * H; float in_ = min(g.x, g.y); if (in_ < sr) c1 *= min(1, exp2(10 * max(in_ / sr, 0)) / max(lum(c1) * pc.apart, 1e-6)); }          // a point outside the picture leaves no disc in it, so one that crosses the edge would pop up as a whole disc. Next to the edge nothing is brighter than white on film, and that limit rises stop by stop over the width of the disc
+      if (z < NEAR) { float w = smoothstep(r - e, r + e, sr) * st * 2 / max(sr * sr, .5) * smoothstep(1.2, 2.2, sr); n += vec4(c1, 1) * w; }                    // st * 2 pi: the area this sample stands for
+      else {
+        if (l > 0) sr = tex2l(pc.coc, CLAMP, o, l).g / max(lum(q.rgb), 1e-6); if (c0 < NEAR) { sr = max(sr, abs(c0)); if (q.a < .02) c1 = tex2l(pc.half_, CLAMP, o, 1).rgb; q.a = 1; } else if (z > c0) sr = min(sr, abs(c0) * 2.);          // behind something blurred: what is seen beside it
+        s += mix(s / tot, c1, smoothstep(r - e, r + e, sr) * step(.02, q.a)) * st; tot += st; }
+      a += 2.39996; r += st / r; }
+    float cover = sat(n.a * 1.15 - .04); imageStore(I2[pc.dst], p, vec4(s / tot, 1)); imageStore(I2[pc.front], p, n * (cover / max(n.a, 1e-6)));
+  } else {                                               // together again
+    vec4 v = pick(p); float own = cocPx(texelFetch(T2[pc.depth], p, 0).r), z = own; if (v.a < 1 && own > FAR) z = 0;          // smeared there by motion
+    else if (z > -1.) for (int i = 0; i < 9; i++) { float y = cocPx(texelFetch(T2[pc.depth], clamp(p + ivec2(i % 3, i / 3) - 1, ivec2(0), ivec2(pc.w, pc.h) - 1), 0).r); if (abs(y) < abs(z)) z = y; }      // the pixel next to a sharp object holds a part of its edge
+    float az = abs(z), k = z < 0 ? smoothstep(4., 5.5, az) : smoothstep(2.4, 4.4, az), far = pc.apart > 0 ? az + 2 : 1e9; vec4 c = v.a == 1 && own > far ? vec4(0) : v; vec3 b = vec3(0), bf = vec3(0);
+    if (az > .5 && k < 1) {                              // a little blur is gathered at full size: at half size a thin line would become a string of beads
+      float w0 = .5; c *= w0; for (int i = 0; i < 16; i++) { float d = az * sqrt((float(i) + .5) / 16.), a = float(i) * 2.39996; vec2 u = uv + vec2(cos(a), sin(a)) * d / R; float y = cocPx(depthAt(u)), w = smoothstep(d - 1., d + .5, abs(y)); if (y < -far) continue; vec4 q = pick(u); if (q.a < 1 || y <= far) c += q * w; w0 += w; } c /= w0; }
+    if (k > 0 || c.a < 1) {                              // from the half-size picture, with a quadratic B-spline: straight ramps would show as stairs around bright discs. bf: only the background
+      ivec2 hi = (ivec2(pc.w, pc.h) + 1) / 2 - 1; vec2 g = uv * vec2(hi + 1), f = fract(g), ws = vec2(0); mat3x2 e = mat3x2(.5 * (1 - f) * (1 - f), .5 + f * (1 - f), .5 * f * f);
+      for (int i = 0; i < 9; i++) { ivec2 o = ivec2(i % 3, i / 3), q = clamp(ivec2(g) + o - 1, ivec2(0), hi); float y = texelFetch(T2[pc.coc], q, 0).r; vec2 x = e[o.x].x * e[o.y].y * vec2(abs(y) > .35 ? 1. : 1e-3, y * 2 > far ? 1. : 1e-3) + 1e-6; vec3 h = texelFetch(T2[pc.half_], q, 0).rgb; b += h * x.x; bf += h * x.y; ws += x; } b /= ws.x; bf /= ws.y; }
+    vec3 r = c.a > 0 ? c.rgb / c.a : bf; if (c.a < 1) { vec2 w = vec2(c.a, 1 - c.a) / (1 + vec2(lum(r), lum(bf)) * pc.apart); r = (r * w.x + bf * w.y) / (w.x + w.y); }          // weighted like the rays in aa.glsl, so that very bright light doesn't eat the smooth edge
+    vec4 n = vec4(0); for (int i = 0; i < 4; i++) n += tex2l(pc.front, CLAMP, uv + (vec2(i & 1, i >> 1) * 2 - 1) / R, 0) * .25; r = mix(r, b, k) * (1 - n.a) + n.rgb; if (pc.over >= 0) r += tex2l(pc.over, CLAMP, uv, 0).rgb; imageStore(I2[pc.dst], p, vec4(r, 1));
+  }
+}

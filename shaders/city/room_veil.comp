@@ -1,0 +1,12 @@
+#version 460
+// Once: what the furniture takes out of the hole's light. Per direction the share that something near (r) or farther off (g) stops, and how
+// far the light gets (b), 0 behind the middle of a wall's own things
+#define BAKE
+#include "city/room.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { RoomBuf b; int dst, w, h; } pc;
+void main() {
+  R = pc.b.p; ivec2 px = ivec2(gl_GlobalInvocationID.xy); if (px.x >= pc.w || px.y >= pc.h) return; vec2 m = vec2(0); float far = 0;
+  for (int i = 0; i < 16; i++) { vec2 u = (vec2(px) + (vec2(i & 3, i >> 2) + .5) / 4) / vec2(pc.w, pc.h) * 2 - 1; Hit h = trace(R.hole, -normalize(R.wf + R.wr * u.x * R.wtx - R.wu * u.y * R.wty), .06, 12, 1u); if (h.type >= COAT) m[h.t < 3.15 ? 0 : 1] += 1. / 16; far += h.t / 16; }
+  imageStore(I2[pc.dst], px, vec4(m, far, 0));
+}

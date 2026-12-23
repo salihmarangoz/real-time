@@ -1,0 +1,8 @@
+#version 460
+// Vertices as stored in a .rts (three u16 in the frame's bounds, octahedral normal) -> CV
+#include "bindless.glsl"
+layout(local_size_x = 64) in;
+struct CV { vec3 p; uint n; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) writeonly buffer CVOut { CV v[]; };
+layout(push_constant, scalar) uniform PC { PU from; CVOut to; vec3 lo, hi; uint n; } pc;
+void main() { uint i = gl_GlobalInvocationID.x; if (i >= pc.n) return; uint a = pc.from.v[3 * i], b = pc.from.v[3 * i + 1]; pc.to.v[i] = CV(pc.lo + (pc.hi - pc.lo) * vec3(a & 65535u, a >> 16, b & 65535u) / 65535., pc.from.v[3 * i + 2]); }

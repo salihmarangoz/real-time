@@ -1,0 +1,27 @@
+#version 460
+// One step of the light through a stroke's box: every direction moves on by 'step' metres, what collides with the cloud is
+// scattered evenly (48 directions, level-symmetric S6). The light's first collision comes from the channel itself, exactly;
+// so no star patterns. Runs twice: mode 0, on cells twice as wide, finds how much light each place gets in all; mode 1 knows from
+// it when light begins to arrive (half a percent) and adds the scattered fluence to the tents that start at that moment. Long
+// steps collide as often per metre as the shortest one.
+#include "bindless.glsl"
+#include "light.glsl"
+#include "sky/bolt.glsl"
+#include "sky/transport.glsl"
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(push_constant, scalar) uniform PC { PU seen; PF tents; BoltSegs seg; int rho, arrive, phi, phiNew, total, src[12], dst[12], mode; ivec3 n; float cell, step_, tau, fine; vec3 lo; } pc;      // phi: x fluence, y its sum so far; fine: the shortest step used
+const float M1 = .2666355, M2 = .6815076, M3 = .9261808, W1 = .1761263 / 8, W2 = .1572071 / 8;
+const vec3 DIR[6] = vec3[6](vec3(M1, M1, M3), vec3(M1, M3, M1), vec3(M3, M1, M1), vec3(M1, M2, M2), vec3(M2, M1, M2), vec3(M2, M2, M1));
+void main() {
+  ivec3 c = ivec3(gl_GlobalInvocationID); if (any(greaterThanEqual(c, pc.n))) return; vec3 p = pc.lo + (vec3(c) + .5) * pc.cell, uv = (vec3(c) + .5) / vec3(pc.n), ext = pc.step_ / (pc.cell * vec3(pc.n)); uint cell = uint((c.z * pc.n.y + c.y) * pc.n.x + c.x);
+  float rho = texelFetch(T3[pc.rho], c, 0).x, keep = max(1 - (1 - exp(-rho * STAR * pc.fine)) * pc.step_ / pc.fine, .05), tau = pc.tau, direct = 0; vec2 old = texelFetch(T3[pc.phi], c, 0).xy;
+  if (rho > 0) for (int w = 0; w < 10; w++) { uint q = pc.seen.v[cell * 10u + uint(w)]; if (q == 0u) continue;
+    for (int j = 0; j < 4; j++) { float T = float(q >> (8 * j) & 255u) / 255; if (T <= 0) continue; BoltSeg s = pc.seg.s[w * 4 + j]; vec3 a = s.a - p, b = s.b - p; float f0 = 3 * s.sa + length(a), f1 = 3 * s.sb + length(b), lo = min(f0, f1), hi = max(max(f0, f1), lo + pc.step_), part = (min(hi, tau + pc.step_) - max(lo, tau)) / (hi - lo); if (part <= 0) continue;
+      vec3 e = b - a; float l = max(length(e), 1e-3), ua = dot(a, e) / l, h = sqrt(max(dot(a, a) - ua * ua, sq(.45 * pc.cell))); direct += part * T * s.wa * (atan((ua + l) / h) - atan(ua / h)) / h; } }
+  float S = (old.x + direct * LIFT / pc.step_) / (4 * PI) * (1 - keep), phi = 0;       // all as density over path length
+  for (int o = 0; o < 12; o++) { vec4 v; for (int j = 0; j < 4; j++) { int m = o * 4 + j; ivec3 sg = 1 - 2 * ivec3(m & 1, m >> 1 & 1, m >> 2 & 1); vec3 d = DIR[m >> 3] * vec3(sg); v[j] = tex3l(pc.src[o], BORDER0, uv - d * ext, 0)[j] * keep + S; phi += v[j] * (m >> 3 < 3 ? W1 : W2) * 4 * PI; } imageStore(I3[pc.dst[o]], c, v); }
+  float sum = old.y + phi * pc.step_; imageStore(I3[pc.phiNew], c, vec4(phi, sum, 0, 0)); if (pc.mode == 0) return;
+  float all_ = tex3l(pc.total, CLAMP, uv, 0).y, first = imageLoad(I3[pc.arrive], c).x; if (all_ <= 0 || phi <= 0) return; tau += pc.step_;
+  if (first < 0) { if (sum < .005 * all_) return; first = tau - pc.step_; imageStore(I3[pc.arrive], c, vec4(first)); phi = sum / pc.step_; }
+  int i = int(tentOf(tau - first)); if (i >= TENTS) return; float a = tentAt(i), b = tentAt(i + 1), f = clamp((tau - first - a) / (b - a), 0., 1.); uint at = cell * uint(TENTS) + uint(i); pc.tents.v[at] += phi * pc.step_ * (1 - f); if (i + 1 < TENTS) pc.tents.v[at + 1u] += phi * pc.step_ * f;
+}

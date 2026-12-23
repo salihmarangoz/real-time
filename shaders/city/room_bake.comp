@@ -1,0 +1,22 @@
+#version 460
+// Once: how the hole's light gets round the room. From every corner of the mesh paths go over up to four walls; where one stands, light
+// from one tile of the picture would fall. Adds up how much of each tile's light comes back, and the mean direction it comes from. All
+// corners use the same directions, so that neighbours differ smoothly instead of by noise. A tile, .7 m wide on the wall, is taken as evenly lit; so light from nearer than
+// that fades out, on the wardrobe's paint sooner: a stroke's would shine on a moulding beside it before the stroke is there. Room::load then finds the WAYS mixtures of tiles that say nearly the same
+#define BAKE
+#include "city/room.glsl"
+layout(local_size_x = 32) in;
+layout(push_constant, scalar) uniform PC { RoomBuf b; PV3 at; uint n, first, turn, turns; } pc;
+const float ALB[16] = float[16](.68, .13, .62, .18, .62, .16, .5, .1, .6, .3, .03, .61, .25, .12, .22, 1.);      // how much each material gives back
+const vec2 SEQ[4] = vec2[4](vec2(0.9215993, 0.8493453), vec2(0.7827561, 0.7213874), vec2(0.6648302, 0.612707), vec2(0.5646704, 0.5203999));      // well spread in eight dimensions
+const int S = 64;
+void main() {
+  R = pc.b.p; uint i = pc.first + gl_GlobalInvocationID.x; if (i >= pc.n) return; vec3 n0 = unpackN(R.nrm.v[i]), p0 = pc.at.v[i] + n0 * 2e-3; float sum[TILES + 4]; for (int k = 0; k < TILES + 4; k++) sum[k] = 0;
+  for (int s = 0; s < S; s++) {
+    float u = 1, k = float(pc.turn * uint(S) + uint(s)); vec3 p = p0, n = n0, d0 = vec3(0);
+    for (int b = 0; b < 4; b++) {
+      vec2 x = fract(k * SEQ[b] + .5); vec3 d = cosDir(n, x); if (b == 0) d0 = d; Hit h = trace(p, d, 0, 12, 1u); if (!h.some) break; p += d * h.t + h.ng * 1e-3; n = h.ng; u *= ALB[h.type];
+      vec3 w = R.hole - p; float r2 = dot(w, w), r = sqrt(r2), ch; w /= r; ch = -w.x; float cp = dot(n, w); if (cp <= 0 || ch < .02 || dot(w, R.wf) < .05) continue; vec2 q = wideUv(w); if (min(q.x, q.y) < 0 || max(q.x, q.y) >= 1) continue;
+      float e = u * ch * cp / max(r2, .1); if (b == 0) e *= smoothstep(h.type == COAT ? .6 : .1, h.type == COAT ? 1.6 : 1., h.t / (2 * R.wty / TY * r)); if (all(equal(shadow(p, w, r * (1 - .045 / max(p.x, .05))), vec3(0)))) continue; ivec2 t = ivec2(q * vec2(TX, TY)); sum[t.y * TX + t.x] += e; sum[TILES] += e * d0.x; sum[TILES + 1] += e * d0.y; sum[TILES + 2] += e * d0.z; } }
+  for (int k = 0; k < TILES + 4; k++) { uint a = i * (TILES + 4) + k; float x = sum[k] * MOVE / float(S * pc.turns); R.move.v[a] = float16_t((pc.turn == 0u ? 0. : float(R.move.v[a])) + x); }
+}

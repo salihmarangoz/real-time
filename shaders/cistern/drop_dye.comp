@@ -1,0 +1,24 @@
+#version 460
+// What makes the light visible: fine sediment in the drop (r) and a wisp of fog around it (g), both on a sheet through the light's axis.
+// Smooth blobs, stirred: every texel is carried back in time through a flow and looks up where it came from. Made once, at loading.
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform PC { int dst, n; float inner, outer; } pc;          // inner, outer: half sizes of the two pictures in units of the drop's radius
+// inside: the circulation of a drop that has just fallen, turning its axis now and then; nothing flows through the surface
+vec2 swirl(vec2 p, float t) {
+  float r2 = min(dot(p, p), 1.); vec2 a = vec2(cos(.9 * sin(t * .7) + .4), sin(.9 * sin(t * .7) + .4)); float w = 1 - r2, l = dot(p, vec2(-a.y, a.x)), m = p.x * p.y, k = .8 * sin(t * 1.1 + 1.);
+  vec2 gl = vec2(-a.y, a.x), gm = p.yx;                                             // stream function w (l + k m); velocity is its gradient, turned
+  vec2 g = w * (gl + k * gm) - 2 * p * (l + k * m); return vec2(g.y, -g.x);
+}
+float blobs(vec2 p, int s) { return vnoise(vec3(p, float(s) * 7.3)); }
+vec2 curl(vec2 p) { vec2 v = vec2(0); float a = 1; for (int o = 0; o < 5; o++) { const float h = .01; float n0 = blobs(p, 3 + o); v += a * vec2(blobs(p + vec2(0, h), 3 + o) - n0, n0 - blobs(p + vec2(h, 0), 3 + o)) / h; p = p * 1.9 + 3.1; a *= .42; } return v; }
+void main() {
+  ivec2 c = ivec2(gl_GlobalInvocationID.xy); vec2 s = vec2(0); const int A = 3;
+  for (int k = 0; k < A * A; k++) {
+    vec2 u = (vec2(c) + (vec2(k % A, k / A) + .5) / A) / float(pc.n) * 2 - 1, p = u * pc.inner, q = u * pc.outer;
+    float r = length(p); if (r > .999) p *= .999 / r; const int N = 105; for (int i = 0; i < N; i++) { float t = float(N - i) * .055, h = .055; vec2 v = swirl(p, t); p -= h * swirl(p - .5 * h * v, t - .5 * h); }
+    float d = blobs(p * 2.2 + 5., 1), f = blobs(p * 5. + 9., 2); s.x += smoothstep(.28, .78, d) * .75 + .5 * smoothstep(.45, .85, f);
+    for (int i = 0; i < 26; i++) { vec2 v = curl(q * .55); q -= .035 * v; } float a = blobs(q * vec2(.7, 1.1), 9), b = blobs(q * vec2(2.3, 3.4), 10); s.y += (.25 + 1.1 * smoothstep(.25, .8, a)) * (.55 + .9 * b);
+  }
+  imageStore(I2[pc.dst], c, vec4(s / float(A * A), 0, 0));
+}

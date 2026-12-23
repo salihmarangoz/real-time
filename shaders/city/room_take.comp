@@ -1,0 +1,18 @@
+#version 460
+// Keeps what the camera in the hole sees, with somewhat deeper shadows (deep: exponent; white: what stays as it is). Twice: for the
+// wall, where nothing gets brighter than knee, for lamps and lightning are a thousand times brighter than the rest and would otherwise
+// spread far beyond the blur of the hole; and half as large for the air, with the strokes' channels sheet times as bright, for the
+// picture has them turned down so that they don't burn out (Now::channel), and the city a little weaker: its lamps' rays must not hide the wall
+#include "scene.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { ParamBuf b; int src, span, wall, air; float deep, white, knee, sheet; } pc;
+vec3 take(ivec2 p) { vec3 a = min(texelFetch(T2[pc.src], min(p, ivec2(P.w, P.h) - 1), 0).rgb, vec3(60000)); return any(isnan(a)) ? vec3(0) : a * pow(clamp(lum(a) / pc.white, 1e-3, 1.), pc.deep - 1); }
+// boltSee() for a wide picture: of each stroke only the rays that pass its foot by less than 900 m
+float strokes(vec3 d, float far) {
+  vec3 l = vec3(0); for (int i = 0; i < SKY.live; i++) { vec2 g = SKY.s[i].foot.xz - P.pos.xz; if (dot(d.xz, g) < 0 || abs(d.x * g.y - d.z * g.x) > 900 * length(d.xz)) continue; for (int k = 0; k < SKY_AIR + SKY_IN; k++) l += boltPiece(i, SKY.s[i].coarse.s[k], P.pos, d, far, pxAngle * (2 * UNIT), 0, false); } return lum(l);
+}
+void main() {
+  setup(pc.b); ivec2 px = ivec2(gl_GlobalInvocationID.xy); if (px.x >= P.w || px.y >= P.h) return; vec3 a = take(px); imageStore(I2[pc.wall], px, vec4(a / (1 + lum(a) / pc.knee), 1)); if (((px.x | px.y) & 1) != 0) return;
+  vec2 uv = (vec2(px) + 1) / vec2(P.w, P.h), q = uv * 2 - 1; vec3 d = normalize(P.fwd + P.right * q.x * P.tx - P.up * q.y * P.ty); float far = min(texelFetch(T2[pc.span], px, 0).x, min(tex2l(SKY.front, CLAMP, uv, 0).r + 30, 40000.)), c = strokes(d, far);
+  imageStore(I2[pc.air], px / 2, vec4((a + take(px + ivec2(1, 0)) + take(px + ivec2(0, 1)) + take(px + 1)) * (.55 / 4) + vec3(.80, .87, 1.30) * (isnan(c) || isinf(c) ? 0. : min(c, 60000.) * pc.sheet), 1));
+}

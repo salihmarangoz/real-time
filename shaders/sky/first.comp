@@ -1,0 +1,23 @@
+#version 460
+// Per cell of a stroke's box: mean density of the cloud, how much of the light of each coarse piece of channel gets here
+// without a scattering (8 bits each), and the same as visibility for the picture (x: from the channel below the cloud, y:
+// from the one inside).
+#include "bindless.glsl"
+#include "light.glsl"
+#include "sky/bolt.glsl"
+#include "sky/cloud.glsl"
+#include "sky/transport.glsl"
+#include "sky/vapour.glsl"
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(push_constant, scalar) uniform PC { SkyBuf b; PU seen; BoltSegs seg; int rho, vis, mode; ivec3 n; float cell; vec3 lo; VapourBuf v; } pc;
+void main() {
+  skySetup(pc.b); ivec3 c = ivec3(gl_GlobalInvocationID); if (any(greaterThanEqual(c, pc.n))) return; vec3 p = pc.lo + (vec3(c) + .5) * pc.cell;
+  VP = pc.v; bool in_ = uint64_t(pc.v) != 0ul;
+  if (pc.mode == 0) { float r = 0; for (int k = 0; k < 64; k++) { vec3 q = p + (vec3(k & 3, k >> 2 & 3, k >> 4) - 1.5) * .25 * pc.cell; r += in_ ? bulk(q, .25 * pc.cell) : cloudDensity(q, .25 * pc.cell); } imageStore(I3[pc.rho], c, vec4(r / 64)); return; }
+  uint at = uint((c.z * pc.n.y + c.y) * pc.n.x + c.x) * 10u; vec2 got = vec2(0), all_ = vec2(1e-9); vec3 ext = 1 / (pc.cell * vec3(pc.n));
+  for (int w = 0; w < 10; w++) { uint packed = 0u;
+    for (int j = 0; j < 4; j++) { int k = w * 4 + j; BoltSeg s = pc.seg.s[k]; if (s.wa <= 0) continue; vec3 v = .5 * (s.a + s.b) - p; float l = length(v), tau = 0; int N = clamp(int(l / (.6 * pc.cell)) + 1, 2, 72); for (int i = 0; i < N; i++) tau += tex3l(pc.rho, BORDER0, (p + v * (float(i) + .5) / float(N) - pc.lo) * ext, 0).x;
+      float T = exp(-tau * l / float(N) * STAR), e = s.wa * distance(s.a, s.b) / max(l * l, 400.); int part = k < SKY_AIR ? 0 : 1; got[part] += e * T; all_[part] += e; packed |= uint(T * 255 + .5) << (8 * j); }
+    pc.seen.v[at + uint(w)] = packed; }
+  imageStore(I3[pc.vis], c, vec4(got / all_, 0, 0));
+}

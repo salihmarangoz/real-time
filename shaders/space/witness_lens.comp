@@ -1,0 +1,43 @@
+#version 460
+// The lens: sets the craft before the sky. What lies far behind has been spread over the lens's opening beforehand (witness_blur.comp); the craft's own parts,
+// nearer or farther than what is sharp, are spread here. Near and far parts are gathered as layers of their own with their coverage, so a near rod is a
+// veil through which one sees what is behind it. A little blur (up to 4 pixels) is gathered in the full picture. Mode 0: half size, 1: gather, 2: put together
+#include "witness.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { WitnessBuf b; int mode, src, depth, half_, coc, near, far, dst, live; } pc;
+float soft(float c) { return smoothstep(3., 4.2, abs(c)); }        // from here on the gathered layers do it, below that the full picture
+void main() {
+  WB = pc.b; W = WB.w; ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+  if (pc.mode == 0) {
+    vec4 s = vec4(0); float c = 0, zn = 1e30, open_ = 0; for (int i = 0; i < 4; i++) { ivec2 q = min(p * 2 + ivec2(i & 1, i >> 1), ivec2(W.w, W.h) - 1); vec4 k = texelFetch(T2[pc.src], q, 0); float z = texelFetch(T2[pc.depth], q, 0).r, r = discPx(z); s += k * soft(r); open_ += 1 - k.a; if (z < zn) { zn = z; c = r; } }
+    imageStore(I2[pc.half_], p, s * .25); imageStore(I2[pc.coc], p, vec4(c * .5, open_ * .25, 0, 0)); return; }
+  if (pc.mode == 1) {
+    vec2 H = vec2((ivec2(W.w, W.h) + 1) / 2), uv = (vec2(p) + .5) / H; vec4 n = vec4(0), f = vec4(0); float R = 0, all = 0;
+    for (int i = 0; i < 24; i++) { float r = sqrt((i + .5) / 24.) * 44, a = 2.39996 * i; R = max(R, abs(tex2l(pc.coc, CLAMP, uv + vec2(cos(a), sin(a)) * r / H, 3).r)); }      // how far anything near here spreads
+    const float top = max(R, .8); R = min(R * 1.25 + 1.5, 44.); if (R < 1.8) R = 1.8; int N = int(clamp(R * R * 1.1, 24., 150.)); float dA = PI * R * R / N, lod = max(0., .5 * log2(dA) - .3);
+    for (int i = 0; i < N; i++) {
+      float r = sqrt((i + .5) / N) * R, a = 2.39996 * i, k = cos(PI / 9.) / cos(mod(a + .21, TAU / 9) - PI / 9.); vec2 q = uv + vec2(cos(a), sin(a)) * r / H; vec4 s = tex2l(pc.src, CLAMP, q, lod); float c = tex2l(pc.depth, CLAMP, q, lod).r, e = r / mix(1., k, .55), w = clamp(abs(c) - e + .5, 0., 1.) * dA / (PI * max(c * c, .8)); if (c < 0) n += s * w; else f += s * w; all += s.a * w + (1 - s.a) * clamp(top - e + .5, 0., 1.) * dA / (PI * top * top); }
+    if (all > .3) { n /= all; f /= all; }              // all: what these few samples give for something endless; that must be 1, or the stars shine through a wall
+    if (n.a > 1) n /= n.a; if (f.a > 1) f /= f.a; imageStore(I2[pc.near], p, n); imageStore(I2[pc.far], p, f); return; }
+  if (p.x >= W.w || p.y >= W.h) return; vec2 uv = (vec2(p) + .5) / vec2(W.w, W.h), s = uv * 2 - 1; vec3 e = W.fwd + W.right * s.x * W.tx - W.up * s.y * W.ty, d = W.sky * e; vec4 B;
+  if (pc.live >= 0) B = texelFetch(T2[pc.live], p, 0); else { float z = dot(d, W.bF); vec4 q = tex2l(W.back, CLAMP, vec2(dot(d, W.bR) / (z * W.bx), -dot(d, W.bU) / (z * W.by)) * .5 + .5, 0); B = vec4(q.rgb + STROKE * (q.a * echo(normalize(e), 0)), 1); }
+  if (W.srcI > 0) { float r = length(vec2(p) + .5 - W.src); B.rgb += STROKE * W.srcI * clamp((W.srcR - r) / UNIT + .5, 0., 1.); }
+  // small blur: every neighbour that is spread as far as here gives its share
+  vec4 c = vec4(0); float m = abs(discPx(texelFetch(T2[pc.depth], p, 0).r)); vec2 H = 2. / vec2(textureSize(T2[pc.coc], 0));
+  for (int k = 0; k < 9; k++) { vec4 g = abs(textureGather(sampler2D(T2[pc.coc], SMP[CLAMP]), uv + vec2(k % 3 - 1, k / 3 - 1) * H, 0)) * 2; m = max(m, min(max(max(g.x, g.y), max(g.z, g.w)), 4.5)); }      // the most that anything within reach is spread
+  if (m < .6) {                                        // sharp: as sharp as glass and film are, not cut out with a knife. What is far too bright counts less, or a thin line of light would grow thick
+    float ws = 0; ivec2 hi = ivec2(W.w, W.h) - 1; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec4 k = texelFetch(T2[pc.src], clamp(p + ivec2(x, y), ivec2(0), hi), 0); float w = exp(-2. * (x * x + y * y)) / (1 + lum(k.rgb) * W.exposure); c += k * w; ws += w; } c /= ws; }
+  else {
+    int K = int(ceil(min(m, 4.2) - .5)); float ws = 0; ivec2 hi = ivec2(W.w, W.h) - 1;
+    for (int y = -K; y <= K; y++) for (int x = -K; x <= K; x++) {
+      float far = length(vec2(x, y)); if (far > min(m, 4.2) + .5) continue; ivec2 q = clamp(p + ivec2(x, y), ivec2(0), hi); float z = texelFetch(T2[pc.depth], q, 0).r, k = z > 1e29 ? min(m, 4.2) : abs(discPx(z)), w = k <= .5 ? (x == 0 && y == 0 ? 1. : 0.) : clamp(k - far + .5, 0., 1.) / (PI * (k * k + .0833)); if (w <= 0) continue;
+      ws += w; if (z < 1e29) c += texelFetch(T2[pc.src], q, 0) * (w * (1 - soft(k))); }
+    c /= max(ws, 1e-3); }
+  vec4 n = tex2l(pc.near, CLAMP, uv, 0), f = tex2l(pc.far, CLAMP, uv, 0); 
+  // What is sharp hides what lies far, near parts hide both; but one surface may stand in two layers, where its blur passes from one to the other: so each fills the room that is left
+  f *= min(1., (1 - c.a) / max(f.a, 1e-4)); c += f; c *= min(1., (1 - n.a) / max(c.a, 1e-4)); c += n;
+  if (tex2l(pc.coc, CLAMP, uv, 5).g < 1e-4 && c.a > .1) c /= c.a;                   // nothing but craft far and wide: then no star may shine through the seams of the layers
+  // every lens is darker toward its corners, the wider the more; and where writing stands, a restless ground is held back as in a print
+  vec2 l = (uv * vec2(1920, 1080) - vec2(130, 1014)) / vec2(200, 80), r = (uv * vec2(1920, 1080) - vec2(1640, 982)) / vec2(320, 80); float k = pow(dot(normalize(e), W.fwd), 4.) * (1 - W.burn * (exp(-dot(l, l)) + exp(-dot(r, r))));
+  imageStore(I2[pc.dst], p, vec4((c.rgb + B.rgb * max(1 - c.a, 0.)) * k, 1));
+}

@@ -1,0 +1,27 @@
+#version 460
+// Which street lamps does the camera see, and which are mirrored in the water in front of them? A few rays each; the
+// survivors go into two lists, drawn by lamps.vert and streaks.vert.
+#include "scene.glsl"
+#include "lamps.glsl"
+layout(local_size_x = 64) in;
+layout(push_constant, scalar) uniform PC { ParamBuf b; Lamps lamps; Dots dots; Streaks streaks; Cars cars; uint n, nCars, cap, scap; float size, halo, matter; } pc;
+void dot_(vec3 p, vec3 I, float size, float halo, float tall) {      // tall > 0: its image in wet asphalt, so many metres long
+  vec3 v = p - P.pos; float z = dot(v, P.fwd), r = length(v), px = r * pxAngle, w = max(size / px, .6 * UNIT), h = tall > 0 ? max(tall / px, w) : w; vec2 q = vec2(dot(v, P.right) / P.tx, dot(v, P.up) / P.ty) / z; if (z < 1) return;
+  vec3 c = I * exp(-airMean() * r) / (6.2832 * w * h * px * px); uint j = atomicAdd(pc.dots.draw[1], 1u); if (j < pc.cap) pc.dots.d[j] = Dot(vec4((q.x * .5 + .5) * P.w, (.5 - q.y * .5) * P.h, h, w), c, halo * px); }
+void main() {
+  setup(pc.b); solid = 3; uint k = gl_GlobalInvocationID.x; if (k >= pc.n + pc.nCars + 12) return; Lamp L; bool spark = k >= pc.n + pc.nCars, car = !spark && k >= pc.n; vec2 go = vec2(0);
+  if (spark) { vec4 q = P.spark[k - pc.n - pc.nCars]; if (q.w <= 0) return; L = Lamp(q.xyz, vec3(.80, .86, 1), q.w); } else if (!car) L = pc.lamps.l[k];
+  else { Car c = pc.cars.c[k - pc.n]; go = c.d; c.p.xz += c.d * c.v * mod(pc.matter + 3 * hash1(k - pc.n), 6.); c.p.y += .7; float a = dot(normalize(P.pos.xz - c.p.xz), c.d); c.p.xz += c.d * (a > 0 ? 2.4 : -2.4); L = Lamp(c.p, a > 0 ? vec3(1, .93, .80) : vec3(1, .05, .02), a > 0 ? .15 + 3 * pow(a, 6.) : .03 - .05 * a); }
+  vec3 v = L.p - P.pos; float z = dot(v, P.fwd), r = length(v); if (z < 1 || r > 14000) return; vec2 q = vec2(dot(v, P.right) / P.tx, dot(v, P.up) / P.ty) / z; if (abs(q.x) > 1.1) return;
+  if (!spark && P.gridFront >= 0 && distance(L.p, P.gridFrom) < P.gridFront) return; vec3 I = L.c * (abs(L.i) * LAMP * (spark ? 1 / P.exposure : P.lights));
+  if (!spark && !car && hash1(k * 3u + 1u) < .75) I *= mix(1., .06, smoothstep(-.05, .45, -v.y / r));      // most street lamps shine downwards only: from above one sees what they light
+  if (!spark && !car) I *= mix(vec3(1.05, .90, .70), vec3(.97, 1.05, 1.30), hash1(k * 3u + 2u)) * (.50 + .45 * hash1(k * 5u + 3u));      // no two of them are alike
+  if (car) I *= mix(1., .10, smoothstep(.10, .60, -v.y / r));      // from above one sees less of a headlight than of the road before it
+  float D = length(v.xz), h = P.pos.y; if (h > .5 && D > 40 && (spark || L.p.y < 70)) {
+    vec2 e = -v.xz / D; float far = min(sqrt(lum(I) * P.exposure * 400 * D / h), D - h * .6), r0 = -1; for (float s = 22; s < min(far, 400.); s *= 2.3) { vec3 W = vec3(L.p.x + e.x * s, .2, L.p.z + e.y * s), u = L.p - W; float l = length(u); if (!blocked(W, u / l, l - .8)) { r0 = s; break; } }
+    if (r0 > 0) { uint j = atomicAdd(pc.streaks.draw[1], 1u); if (j < pc.scap) pc.streaks.s[j] = Streak(L.p, I, r0, far); }
+  }
+  if (L.i < 0 || abs(q.y) > 1.05 || blocked(P.pos, v / r, r - .7)) return; float away; if (P.pos.y > BASE - 100) I *= skyView(vec2(q.x * .5 + .5, .5 - q.y * .5), away).a;
+  if (car && r * pxAngle * UNIT < .34) for (float s = -.6; s < 1; s += 1.2) { vec3 p = L.p + vec3(-go.y, 0, go.x) * s; dot_(p, I * .5, .08, pc.halo, 0.); if (r * pxAngle * UNIT > .12) continue; vec3 w = p - vec3(0, .35, 0) - P.pos; float l = length(w); if (!blocked(P.pos, w / l, l - 1.6)) dot_(p - vec3(0, 1.9, 0), I * .22, .14, 0., .9); }      // near cars have two lights, and very near the wet road shows them again
+  else dot_(L.p, I, spark ? 1e-3 : car ? .1 : pc.size, spark ? 0. : pc.halo, 0.);
+}

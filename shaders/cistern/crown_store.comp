@@ -1,0 +1,21 @@
+#version 460
+// Light per texel -> brightness, relative to the bare source (mode 0); rgba16f -> BC6H blocks in a buffer (mode 1)
+#include "bindless.glsl"
+#include "gobo.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { PU buf; int src, dst, n, mode; } pc;
+uvec4 bits = uvec4(0);
+void put(int at, uint v, int n) { bits[at >> 5] |= v << (at & 31); if ((at & 31) + n > 32) bits[(at >> 5) + 1] |= v >> (32 - (at & 31)); }
+void main() {
+  ivec2 c = ivec2(gl_GlobalInvocationID.xy);
+  if (pc.mode == 0) { if (any(greaterThanEqual(c, ivec2(pc.n)))) return; float o = hemiO(hemiD((vec2(c) + .5) / pc.n)) / sq(float(pc.n)); vec3 v; for (int k = 0; k < 3; k++) v[k] = imageLoad(I2AR[pc.src], ivec3(c, k)).r; imageStore(I2[pc.dst], c, vec4(v / o, 1)); return; }
+  // BC6H, mode 11: two end colours of 3 x 10 bits and 4 bits per texel for the place between them, evenly spaced in the bits of a half float
+  if (any(greaterThanEqual(c * 4, ivec2(pc.n)))) return; vec3 h[16], lo = vec3(1e9), hi = vec3(0), mean = vec3(0);
+  for (int i = 0; i < 16; i++) { vec3 v = clamp(imageLoad(I2[pc.src], min(c * 4 + ivec2(i & 3, i >> 2), ivec2(pc.n - 1))).rgb, 0., 60000.); h[i] = vec3(packHalf2x16(vec2(v.r, 0)), packHalf2x16(vec2(v.g, 0)), packHalf2x16(vec2(v.b, 0))); lo = min(lo, h[i]); hi = max(hi, h[i]); mean += h[i] / 16; }
+  float a = 0, b = 0; for (int i = 0; i < 16; i++) { vec3 d = h[i] - mean; a += d.r * d.g; b += d.g * d.b; } vec3 p = lo, q = hi; if (a < 0) { p.r = hi.r; q.r = lo.r; } if (b < 0) { p.b = hi.b; q.b = lo.b; }          // the diagonal of the box that follows the colours
+  uvec3 e0 = uvec3(clamp(p / 31, 0., 1023.)), e1 = uvec3(clamp(q / 31, 0., 1023.)); p = vec3(e0) * 31 + 15; q = vec3(e1) * 31 + 15; vec3 ax = q - p; float l2 = dot(ax, ax); uint id[16];
+  for (int i = 0; i < 16; i++) id[i] = l2 > 0 ? uint(clamp(dot(h[i] - p, ax) / l2 * 15 + .5, 0., 15.)) : 0u;
+  if (id[0] > 7u) { uvec3 t = e0; e0 = e1; e1 = t; for (int i = 0; i < 16; i++) id[i] = 15u - id[i]; }            // the first texel's top bit is not stored
+  put(0, 3u, 5); for (int k = 0; k < 3; k++) { put(5 + 10 * k, e0[k], 10); put(35 + 10 * k, e1[k], 10); } put(65, id[0], 3); for (int i = 1; i < 16; i++) put(64 + 4 * i, id[i], 4);
+  uint o = uint(c.y * ((pc.n + 3) / 4) + c.x) * 4u; for (int k = 0; k < 4; k++) pc.buf.v[o + uint(k)] = bits[k];
+}

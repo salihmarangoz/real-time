@@ -1,0 +1,14 @@
+#version 460
+// Distance from the source to the first wall, as a cube map: the fog's shadows. mirror: the same for the source's image under
+// the water; the ray goes down, is reflected at y = 0, and the whole length counts.
+#include "scene.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { vec3 L; int tlas, dst, n, mirror; } pc;
+void main() {
+  ivec3 c = ivec3(gl_GlobalInvocationID); vec2 u = (vec2(c.xy) + .5) / pc.n * 2 - 1; int f = c.z;
+  vec3 d = f == 0 ? vec3(1, -u.y, -u.x) : f == 1 ? vec3(-1, -u.y, u.x) : f == 2 ? vec3(u.x, 1, u.y) : f == 3 ? vec3(u.x, -1, -u.y) : f == 4 ? vec3(u.x, -u.y, 1) : vec3(-u.x, -u.y, -1);
+  d = normalize(d); vec3 o = pc.L; float len = 0;
+  if (pc.mirror != 0) { if (d.y < .003) { imageStore(I2A[pc.dst], c, vec4(0)); return; } len = pc.L.y / d.y; o = pc.L + vec3(d.x, -d.y, d.z) * len; o.y = 1e-3; }
+  rayQueryEXT q; rayQueryInitializeEXT(q, AS[pc.tlas], gl_RayFlagsOpaqueEXT, 1, o, pc.mirror != 0 ? 0. : .01, d, 300.); rayQueryProceedEXT(q);
+  imageStore(I2A[pc.dst], c, vec4(len + (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 300. : rayQueryGetIntersectionTEXT(q, true))));
+}

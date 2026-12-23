@@ -1,0 +1,10 @@
+#version 460
+// The vapour's mean density in cells of 25 m (square root, for 8 bits), once while loading: shadows and light transport are smooth and read this
+#include "bindless.glsl"
+#include "sky/vapour.glsl"
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(push_constant, scalar) uniform PC { VapourBuf v; int dst; ivec3 n; } pc;
+void main() {
+  VP = pc.v; ivec3 c = ivec3(gl_GlobalInvocationID); if (any(greaterThanEqual(c, pc.n))) return; float r = 0;
+  for (int k = 0; k < 8; k++) r += vapour(VP.lo + (vec3(c) + .25 + .5 * vec3(k & 1, k >> 1 & 1, k >> 2)) * 25, 12.5); imageStore(I3[pc.dst], c, vec4(sqrt(r / 8)));
+}

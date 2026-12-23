@@ -1,0 +1,5 @@
+#version 460
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(push_constant) uniform PC { int src, dst; } pc;
+void main() { ivec3 c = ivec3(gl_GlobalInvocationID); if (any(greaterThanEqual(c, imageSize(I3[pc.dst])))) return; imageStore(I3[pc.dst], c, .5 * (imageLoad(I3[pc.src], c * ivec3(2, 1, 1)) + imageLoad(I3[pc.src], c * ivec3(2, 1, 1) + ivec3(1, 0, 0)))); }

@@ -1,0 +1,90 @@
+#include "waves.h"
+#include "drop.h"
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+using namespace gpu;
+
+namespace {
+const double SLOW = 2.2e14;                              // one wave of the light of 582 nm, yellow, per beat
+const double UNIT = C0 / SLOW * mus::beat(1) * 1e9;      // its length in air, nm
+struct GroupP { float k; f3 col, fore, aft, amp, start; float phase; int layer; };
+struct WavesP {                                          // as in waves.glsl
+  f3 pos, fwd, right, up, pos0, fwd0, right0, up0; float tx, ty; int w, h; f4 slab, size; f2 side; float end, thick, deep; f3 at[6]; float t, open, eye, focus, lens, line, glow, thin, body, back, tall, ember, dark, split, lane, even, wall, lee, edge, below, wisp, dust, join, white, narrow, grey, stone, whole, lift, high, words, mute, dawn, before; int table, bands, skin, relief; GroupP g[4]; f3 pane[3]; float shine, core, exposure, meet;
+};
+// The walls (waves.glsl). The panes stand where the light from the two doors is strong and reaches them one after the other: the red one on 26.0, the green one on 26.5, the blue one on 27.0
+const f3 PANE[3] = {{16.95f, -3.68f, 0}, {14.85f, 0, 0}, {12.85f, 3.68f, 0}}; const float END = 29.85f, THICK = .6f, DEEP = .22f, DOOR = 2.1f, WIDTH[2] = {.6f, .55f}, HEIGHT = 11, LOW = 1.6f, WINDOW = 1.25f;
+const float FAR = 15, SIDE = 2.6f;                       // the bands on the last wall are those of three openings side by side, so far away and so far apart: else they would not be even
+const float NM[4] = {582.44f, 630, 532, 465};            // yellow, red, green, blue
+
+// 21.5-22.0: time slows down until one sees the crests. 28.0-30.5: on every blow of the roll it runs faster. SLOW MOTION after the n-th; until 29.5 one can follow the crests, then only their mean is left, and the number loses its zeros
+const std::vector<double>& blows() {
+  static const std::vector<double> v = [] { std::vector<double> v; for (auto& e : mus::events("snare")) { double b = mus::bars(e.t); if (b > 27.98 && b < 30.47) v.push_back(b); } if (v.size() != 20) { v.clear(); for (int i = 0; i < 20; i++) v.push_back(i < 4 ? 28 + i * .25 : i < 12 ? 29 + (i - 4) * .125 : 30 + (i - 12) * .0625); } return v; }(); return v; }
+const double SLOWER[20] = {150e12, 100e12, 70e12, 50e12, 40e12, 30e12, 20e12, 15e12, 10e12, 5e12, 2e12, 1e12, 100e9, 10e9, 1e9, 10e6, 100e3, 1000, 10, 1};
+double faster(int n) { return n < 0 ? 1 : SLOW / SLOWER[n]; }
+double speed(double b) { if (b < 22) return SLOW / slower(b); int n = -1; for (double x : blows()) if (b >= x) n++; return faster(n); }
+double way(double b) { double s = std::max(std::min(b, 28.) - 22, 0.) * 4; for (int i = 7; i >= 0 && b < 22; i--) { double t = 21.5 + i / 16.; if (b < t + 1 / 16.) s -= (t + 1 / 16. - std::max(b, t)) * 4 * SLOW / slower(t + .01); } auto& v = blows(); for (int i = 0; i < int(v.size()) && b > v[i]; i++) s += (std::min(b, i + 1 < int(v.size()) ? v[i + 1] : 1e9) - v[i]) * 4 * faster(i); return s; }      // units light has come since 22.0
+// Whatever changes on the blows: values after 0, 1, 2 ... of them, each reached within three pictures
+float step(double b, std::initializer_list<float> v) { float x = 0; for (double t : blows()) x += smooth(float(t) - .001f, float(t) + .028f, float(b)); int i = std::min(int(x), int(v.size()) - 1), j = std::min(i + 1, int(v.size()) - 1); return mix(v.begin()[i], v.begin()[j], x - std::floor(x)); }
+// and the camera's time: every blow from 29.0 on pushes it on
+double pushed(double b) { if (b < 29) return b; b = std::min(b, 30.); double u = (b - 29) * 8, k = std::floor(u), f = u - k; return 29 + (k + mix(f, (1 - std::exp(-f * 4)) / (1 - std::exp(-4.)), .6)) / 8; }
+
+struct Key { double b; f3 pos, at, up; float fov, lens, focus, expo, line, glow, thin, back, dark; };      // line: the bright line on a crest, glow: the light under it; thin: width of the line in radians, back: how far the glow reaches back; dark: what the water swallows per unit
+template <int N> Key path(const Key (&k)[N], double b) {      // cubic through the keys, uneven spacing
+  int i = 0; while (i < N - 2 && b >= k[i + 1].b) i++; const Key &p = k[i], &q = k[i + 1]; double h = q.b - p.b, u = std::min(std::max((b - p.b) / h, 0.), 1.), u2 = u * u, u3 = u2 * u; Key r = p; r.b = b; float* o = &r.pos.x;
+  for (int j = 0; j < 18; j++) { auto at = [&](int m) { return double((&k[m].pos.x)[j]); }; auto tang = [&](int m) { if (m == 0 || m == N - 1) return 0.; double a = k[m].b - k[m - 1].b, c = k[m + 1].b - k[m].b; return ((at(m) - at(m - 1)) / a * c + (at(m + 1) - at(m)) / c * a) / (a + c); };
+    o[j] = float((2 * u3 - 3 * u2 + 1) * at(i) + (u3 - 2 * u2 + u) * tang(i) * h + (3 * u2 - 2 * u3) * at(i + 1) + (u3 - u2) * tang(i + 1) * h); }
+  return r;
+}
+const f3 Y(0, 1, 0);
+const Key KEYS[] = {      // where, what it looks at, up; fov, lens, focus, exposure; line, glow, width of the line, reach of the glow, dark
+  {21.7, {-9.f, 53, 1}, {-9.5f, 0, .9f}, {0, .1f, -1}, 50, .06f, 53, 1.5f, 1, 1.4f, .22f, 1.4f, .002f}, {21.78, {-9.f, 31, 1}, {-9.3f, 0, .9f}, {0, .1f, -1}, 50, .06f, 31, 1.5f, 1, 1.4f, .22f, 1.4f, .005f}, {21.84, {-8.9f, 20.6f, 1}, {-9.2f, 0, .9f}, {0, .1f, -1}, 50, .06f, 20.6f, 1.5f, 1, 1.4f, .2f, 1.4f, .01f}, {21.9, {-8.8f, 13.8f, 1}, {-9.f, 0, .9f}, {0, .1f, -1}, 50, .06f, 13.8f, 1.45f, 1, 1.3f, .18f, 1.4f, .02f}, {21.95, {-8.5f, 9.8f, 1}, {-8.7f, 0, .9f}, {0, .1f, -1}, 50, .06f, 9.8f, 1.35f, 1, 1.2f, .15f, 1.3f, .035f}, {22.0, {-8.2f, 7, 1}, {-8.4f, 0, .9f}, {0, .1f, -1}, 50, .06f, 7, 1.25f, 1, 1.f, .12f, 1.1f, .05f}, {22.07, {-7.6f, 3.9f, 1}, {-7.8f, 0, .9f}, {0, .1f, -1}, 50, .06f, 3.9f, 1.1f, 1, .75f, .07f, .6f, .08f}, {22.16, {-6.7f, 2.2f, 1.05f}, {-6.95f, 0, .9f}, {0, .15f, -1}, 50, .06f, 2.2f, 1, 1, .6f, .035f, .3f, .15f},
+  {22.28, {-5.4f, 1.6f, 1.15f}, {-6.f, 0, .85f}, {0, .4f, -.9f}, 50, .07f, 1.7f, 1, 1, .5f, .035f, .25f, .22f}, {22.5, {-4.1f, 1.65f, 1.4f}, {-5.2f, 0, .8f}, {0, .85f, -.55f}, 50, .08f, 2.1f, 1, 1, .5f, .04f, .25f, .3f}, {22.95, {-3.f, 1.55f, 1.8f}, {-5.f, 0, .95f}, Y, 50, .08f, 2.65f, 1, .95f, .5f, .045f, .25f, .33f}, {23.5, {-2.25f, 1.45f, 2.05f}, {-5.f, 0, 1.45f}, Y, 50, .08f, 3.f, 1, .95f, .42f, .045f, .22f, .34f}, {23.8, {-1.1f, 1.42f, 2.1f}, {-3.65f, 0, 1.8f}, Y, 51, .08f, 2.8f, 1, 1, .33f, .05f, .2f, .36f}, {24.0, {-.2f, 1.4f, 2.1f}, {-2.6f, 0, 1.97f}, Y, 52, .08f, 2.5f, 1, 1, .35f, .05f, .22f, .32f},
+  {24.25, {4.6f, 4.2f, 1.7f}, {.5f, .2f, 1.f}, Y, 54, .1f, 5, 1, 1, 1, .07f, .7f, .03f}, {24.6, {7.6f, 7.4f, .8f}, {2.6f, 0, .2f}, Y, 52, .12f, 8.6f, 1.15f, 1, 1.4f, .08f, .7f, .02f}, {25.05, {8.6f, 8.2f, -.4f}, {3.5f, 0, -.1f}, Y, 50, .12f, 9.6f, 1.3f, 1, 1.4f, .08f, .7f, .02f}, {25.4, {11.2f, 7.4f, .9f}, {5.6f, 0, .2f}, Y, 49, .11f, 9.2f, 1.3f, 1, 1.3f, .08f, .6f, .025f}, {25.7, {14.f, 5.5f, 2.9f}, {9.4f, 0, 1.9f}, Y, 49, .1f, 7.2f, 1.2f, 1, 1.f, .07f, .5f, .04f}, {25.95, {15.f, 2.8f, 4.3f}, {12.4f, .4f, 3.45f}, Y, 49, .07f, 3.2f, 1.1f, 1.2f, .9f, .07f, .5f, .045f},
+  {26.2, {15.6f, 2.3f, 4.6f}, {12.9f, .5f, 3.5f}, Y, 49, .07f, 3.4f, 1.1f, 1.5f, 1.3f, .06f, .7f, .05f}, {26.5, {17.6f, 2.9f, 3.7f}, {13.6f, .25f, 2.2f}, Y, 50, .09f, 5.f, 1.05f, 1.6f, 1.5f, .07f, .75f, .065f}, {26.8, {19.7f, 4.f, 2.2f}, {14.8f, .1f, .8f}, Y, 50, .1f, 6.5f, 1.05f, 1.7f, 1.6f, .07f, .8f, .07f},
+  {27.2, {21.6f, 5.f, 1.5f}, {16.1f, 0, -.2f}, Y, 50, .1f, 7.5f, 1.05f, 1.75f, 1.6f, .07f, .8f, .07f}, {27.7, {22.9f, 5.1f, 3.4f}, {17.8f, 0, 0}, Y, 50, .1f, 7.6f, 1.05f, 1.75f, 1.6f, .07f, .85f, .07f}, {28.0, {21.6f, 4.4f, 5.5f}, {18.8f, 0, 0}, Y, 52, .06f, 7.4f, 1.1f, 1.5f, 1.45f, .055f, .9f, .06f},
+  {28.25, {19.3f, 3.8f, 6.3f}, {20.1f, 0, 0}, Y, 54, .035f, 7.3f, 1.15f, 1.5f, 1.25f, .05f, 1.f, .05f}, {28.5, {16.9f, 3.2f, 4.6f}, {22.4f, .2f, -.2f}, Y, 56, .03f, 7.6f, 1.25f, 1.4f, .75f, .055f, 1.05f, .04f}, {28.75, {15.8f, 2.6f, 2.3f}, {26.4f, .6f, -.3f}, Y, 60, .04f, 10, 1.4f, 1.f, .5f, .08f, 1.4f, .03f}, {29.0, {15.9f, 2.2f, .9f}, {END, .9f, 0}, Y, 62, .03f, 13, 1.8f, .55f, .28f, .1f, 1.4f, .02f},
+  {29.4, {17.15f, 1.4f, .3f}, {END, .75f, 0}, Y, 65, .02f, 12, 2.f, .06f, .03f, .14f, 1.4f, .01f}, {30.0, {END - 10.6f, .45f, 0}, {END, .55f, 0}, Y, 66, 0, 10.6f, 2.f, 0, 0, .14f, 1.4f, .01f}};
+}  // namespace
+
+void Waves::load(const Hall& hall) {
+  skin = hall.texA[2].s; relief = hall.texB[2].s;
+  { // white light from the three openings, on the last wall: 76 wavelengths, in the eye's colours (Wyman's fit of the CIE 1931 curves)
+    const int N = 1024; std::vector<f3> v(N); std::vector<f4> px(N); f3 all(0); auto bell = [](float x, float m, float a, float b) { float t = (x - m) * (x < m ? a : b); return std::exp(-.5f * t * t); };
+    for (float nm = 400; nm <= 700; nm += 4) {
+      f3 q(1.056f * bell(nm, 599.8f, .0264f, .0323f) + .362f * bell(nm, 442, .0624f, .0374f) - .065f * bell(nm, 501.1f, .0490f, .0382f), .821f * bell(nm, 568.8f, .0213f, .0247f) + .286f * bell(nm, 530.9f, .0613f, .0322f), 1.217f * bell(nm, 437, .0845f, .0278f) + .681f * bell(nm, 459, .0385f, .0725f)), c(3.2406f * q.x - 1.5372f * q.y - .4986f * q.z, -.9689f * q.x + 1.8758f * q.y + .0415f * q.z, .0557f * q.x - .2040f * q.y + 1.0570f * q.z); all = all + c; const float l = nm / float(UNIT), k = 2 * kPi / l;
+      for (int i = 0; i < N; i++) { float z = (i + .5f) / N * 20, re = 0, im = 0; for (int j = -1; j < 2; j++) { float w = z - j * SIDE, r = std::hypot(w, FAR), x = .5f * k * WIDTH[1] * w / r, a = WIDTH[1] / std::sqrt(l) * (std::abs(x) < 1e-3f ? 1 : std::sin(x) / x) * std::pow(r + .25f, -.3f); float s = k * (j ? r + FAR - std::hypot(FAR, SIDE) : r); re += a * std::cos(s); im += a * std::sin(s); } float e = re * re + im * im; v[i] = v[i] + c * e; } }
+    for (int i = 0; i < N; i++) px[i] = {std::max(v[i].x / all.x, 0.f), std::max(v[i].y / all.y, 0.f), std::max(v[i].z / all.z, 0.f), 1}; bands = image2(N, 1, VK_FORMAT_R32G32B32A32_SFLOAT); write(bands, px.data(), N * 16); }
+  ImgDesc d; d.w = 160; d.h = 96; d.layers = 4; d.f = VK_FORMAT_R32G32_SFLOAT; table = image(d); air = image2(g.w, g.h, VK_FORMAT_R16G16B16A16_SFLOAT, 1, true); par = buffer(1024 * 2, UPLOAD);
+  GfxDesc e; e.vs = "cistern/waves_dust.vert"; e.fs = "cistern/waves_dust.frag"; e.color = {VK_FORMAT_R16G16B16A16_SFLOAT}; e.blend = 1; e.topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP; dust = gfx(e);
+  now([&](VkCommandBuffer c) { for (int l = 0; l < 4; l++) { struct { int dst, w, h, layer; float lambda, width; } p = {table.u[0], d.w, d.h, l, NM[l] / float(UNIT), WIDTH[l ? 1 : 0]}; runPx(c, comp("cistern/waves_table.comp"), p, d.w, d.h); } });
+}
+
+void Waves::render(Frame& f, bool hall, float dawn, float before) {
+  VkCommandBuffer c = f.c; const double b = mus::bars(f.t), t = way(b); auto view = [&](double bar, Key& k) { k = path(KEYS, pushed(bar)); if (const char* e = hook("CAM")) k.up = {0, 1, 0}, sscanf(e, "%f,%f,%f,%f,%f,%f,%f,%f,%f", &k.pos.x, &k.pos.y, &k.pos.z, &k.at.x, &k.at.y, &k.at.z, &k.fov, &k.lens, &k.focus); Cam c; c.pos = k.pos; c.at = k.at; c.fov = k.fov; c.up = k.up; return c; };
+  Key k, k0; const Cam cam0 = view(mus::bars(f.t - f.shutter), k0), cam = view(b, k);
+  WavesP p{}; auto axes = [](const Cam& c, f3* o) { o[0] = c.pos; o[1] = c.fwd(); o[2] = c.right(); o[3] = c.upv(); }; axes(cam, &p.pos); axes(cam0, &p.pos0); p.ty = std::tan(k.fov * kPi / 360); p.tx = p.ty * f.w / f.h; p.w = f.w; p.h = f.h; p.end = END; p.thick = THICK; p.deep = DEEP; p.size = {WIDTH[0], WIDTH[1], HEIGHT, WINDOW};
+  { f3 a = PANE[2] - PANE[0]; float l = std::hypot(a.x, a.y); p.slab = {a.y / l, -a.x / l, (PANE[1].x * a.y - PANE[1].y * a.x) / l + DEEP, LOW}; p.side = {DOOR, .5f * l}; for (int j = 0; j < 3; j++) { p.at[j] = {PANE[j].x, PANE[j].y, END - PANE[1].x - std::hypot(END - PANE[j].x, PANE[j].y)}; p.at[3 + j] = {END - FAR, (j - 1) * SIDE, j == 1 ? 0 : FAR - std::hypot(FAR, SIDE)}; } }
+  p.t = float(std::min(t, 1e5)); { double v = speed(b); p.open = float(std::min(v * f.shutter / mus::beat(1), 9.)); auto eye = [](double v) { return float(v > 1.01 ? std::min(v * mus::bars(1 / 60.) * 4 + 2e-5 * std::pow(v, 6), 9.) : 0); }; p.eye = eye(v); if (b < 22) { const double s = (b - 21.5) * 16; double l = std::log(eye(speed(21.5))); for (int i = 1; i < 8; i++) l += std::log(eye(speed(21.5 + (i + .5) / 16)) / eye(speed(21.5 + (i - .5) / 16))) * std::clamp((s - i) / 1.5 + .5, 0., 1.); p.eye = float(std::exp(l)); } }      /* until 22.0 the eye takes a tenth of a bar to follow each step of the number: the crests come out of the front's glow, they don't jump out of it */      /* faster than one crest a beat: blurred over the way of a whole picture, so that they run and don't jump; from 29.0 on far more, no eye can follow */ p.focus = k.focus; p.lens = k.lens; p.line = .5f * k.line; p.glow = k.glow; p.thin = k.thin; p.body = .1f; p.back = k.back; p.tall = .11f + .09f * smooth(24, 24.6f, float(b)); p.ember = .5f; p.dark = k.dark; p.split = .13f; p.lane = 1 + 1.2f * smooth(24.3f, 25.1f, float(b)); p.even = .2f; p.wall = 1.35f + 1.6f * smooth(29.5f, 29, float(b)) + step(b, {0,  0, 0, 0, 0,  .2f, .5f, .8f, 1.f, 1.f, .9f, .8f, .6f,  .2f, 0}); for (double x : blows()) if (b >= x && x > 28.9) p.wall *= 1 + .28f * float(std::exp(-(b - x) / .022));      /* every blow of the roll is a breath of light */ { float k = 1 - .25f * smooth(25.9f, 26.2f, float(b)) - .3f * smooth(28, 28.3f, float(b)); p.lee = .9f * k; p.edge = 1.2f * k; } p.below = .3f * smooth(25.2f, 25.5f, float(b)); p.shine = 1.1f; p.core = .14f; p.meet = 1.6f; p.wisp = .2f + .6f * smooth(22.05f, 22.4f, float(b)); p.dust = 9 * smooth(29.5f, 29, float(b)); p.table = table.s; p.bands = bands.s; p.skin = skin; p.relief = relief; p.join = 1; p.mute = .1f * smooth(26, 26.1f, float(b)); p.words = smooth(22, 22.15f, float(b)) * smooth(30, 29.8f, float(b));
+  // blows:                 28.0 .25  .5 .75  29.0 .125 .25 .375  .5 .625 .75 .875  30.0
+  p.white  = step(b, {0,      0,  0,  0,  0,    0, .3f, .5f, .7f, .8f, .9f, 1});
+  p.narrow = step(b, {0,      0,  0,  0,  0,    0,  0, .15f, .25f, .35f, .45f, .5f, .6f,    .7f, .8f});
+  p.high   = step(b, {2.2f, 2.2f, 2.2f, 2.2f, 2.2f, 2.3f, 2.6f, 3, 3.7f, 4.7f, 6.2f, 8.6f, 13, 400});
+  p.grey   = step(b, {0,      0,  0,  0,  0, .1f, .15f, .15f, .15f, .2f, .25f, .32f, .4f,    .55f, .7f, .85f, 1});
+  p.stone  = hall ? step(b, {0,  0, 0, 0, 0,    0, 0, 0, 0, 0, 0, 0, 0,    .3f, .55f, .8f, 1}) : 0;
+  p.whole  = hall ? step(b, {0,  0, 0, 0, 0,    0, 0, 0, 0, 0, 0, 0, 0,    0, 0, .08f, .25f, .45f, .62f, .77f, .9f}) : 0;
+  p.lift   = step(b, {1,      1,  1,  1,  1,    1,  1,  1,  1,  1,  1,  1,  1,    1.35f, 2.f, 2.8f, 3.2f, 2.9f, 2.5f, 2.1f, 1.75f});      // the product of both pictures is darker than either: the roll must not sink on its last blows
+  p.exposure = k.expo; p.dawn = dawn; p.before = before; p.dust *= dawn;
+  // every colour is a little spectrum of its own: the line's fore edge, its aft edge, the rest is its middle
+  static const f3 col[4] = {{1.f, .52f, .13f}, {1.f, .075f, .055f}, {.08f, .68f, .22f}, {.08f, .21f, 1.f}}, fore[4] = {{1.f, 0, 0}, {.45f, 0, .05f}, {.0f, .2f, .18f}, {.04f, 0, .45f}}, aft[4] = {{0, 0, .13f}, {.25f, .05f, 0}, {.04f, .2f, 0}, {0, .16f, .2f}};
+  // Each light's head runs .7 of a wave ahead of its first crest, which leaves the two doors on 22.75 and the panes on 26.0, 26.5, 27.0. Behind the panes each colour is alone, until from 28.0 on every pane lets all three through: only light of the same colour from several openings makes bands
+  for (int i = 0; i < 4; i++) { auto& g = p.g[i]; const int j = 3 - i; float l = NM[i] / float(UNIT); g.k = 2 * kPi / l; g.col = col[i]; g.fore = fore[i]; g.aft = aft[i]; g.layer = i; g.amp = f3(b >= 28 ? 1.f : 0.f); g.start = f3(24); if (i) (&g.amp.x)[j] = 1, (&g.start.x)[j] = 13.3f + 2 * i; else g.amp = f3(1), g.start = f3(2.3f); g.phase = float(std::fmod((i ? t - 14 - 2 * i + p.at[j].z : t - 3) / l, 1.) * 2 * kPi); }
+  if (b < 22) p.g[0].start.x = mix(p.t - k.pos.x - .04f * k.pos.y, 2.3f, smooth(21.9f, 22, float(b)));      // until then the head of the train stands on the red edge of the drop's front
+  p.g[0].col = mix(col[0], f3(1, .72f, .40f), smooth(25.2f, 26, float(b)));      // nearly white where it comes to the glass: a red pane can only let through the red there is
+  p.pane[0] = {4.6f, 1.7f, .05f}; p.pane[1] = {3.4f, .12f, 2.6f}; p.pane[2] = {.05f, 3.6f, 5};
+  if (const char* e = hook("WV")) { static const std::map<std::string, float WavesP::*> m = {{"line", &WavesP::line}, {"glow", &WavesP::glow}, {"thin", &WavesP::thin}, {"body", &WavesP::body}, {"back", &WavesP::back}, {"tall", &WavesP::tall}, {"ember", &WavesP::ember}, {"dark", &WavesP::dark}, {"split", &WavesP::split}, {"lane", &WavesP::lane}, {"even", &WavesP::even}, {"wall", &WavesP::wall}, {"lee", &WavesP::lee}, {"edge", &WavesP::edge}, {"below", &WavesP::below}, {"wisp", &WavesP::wisp}, {"dust", &WavesP::dust}, {"high", &WavesP::high}, {"mute", &WavesP::mute}, {"narrow", &WavesP::narrow}, {"white", &WavesP::white}, {"grey", &WavesP::grey}, {"stone", &WavesP::stone}, {"whole", &WavesP::whole}, {"lift", &WavesP::lift}, {"shine", &WavesP::shine}, {"core", &WavesP::core}, {"meet", &WavesP::meet}};
+    char n[16]; float v; int q; for (; sscanf(e, "%15[a-z]=%f%n", n, &v, &q) == 2; e += q + (e[q] == ',')) if (m.count(n)) p.*m.at(n) = v; }
+  static_assert(sizeof p <= 1024); memcpy((u8*)par.p + 1024 * f.slot, &p, sizeof p); const bool layer = k.lens > 0 && dawn >= 1; if (layer) f.over = air; struct Pc { u64 b; int hdr, depth, air; } pc = {par.a + 1024 * f.slot, f.hdr.u[0], f.depth.u[0], layer ? air.u[0] : -1}; runPx(c, comp("cistern/waves.comp"), pc, f.w, f.h); barrier(c); stamp(c, "waves");
+  if (p.dust > .01f) f.after = [this, pc, c](const Img& picture) { beginRender(c, {{&picture, false}}); bind(c, dust); push(c, &pc, sizeof pc); vkCmdDraw(c, 4, 3 * 110 * 110, 0, 0); endRender(c); };
+  f.cam = cam; f.cam0 = dawn < 1 ? cam : cam0; f.cam.lens = k.lens; f.cam.focus = k.focus; f.look = Look(); f.look.exposure = k.expo; f.look.glare = .05f - .03f * smooth(25.9f, 26.1f, float(b)) * smooth(29.4f, 29, float(b)); f.look.scale = std::max(1., SLOW / speed(b));
+}

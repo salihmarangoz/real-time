@@ -1,0 +1,16 @@
+#version 460
+// Spectrum of one tile of the sea at a moment: slopes in xy (as one complex signal), height in z.
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { int dst, n; float L, k0, k1, wind, time, turn; uint seed; } pc;   // wind: its direction in the tile's own frame
+vec2 cm(vec2 a, vec2 b) { return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
+vec2 gauss(ivec2 i) { uvec3 h = pcg3(uvec3(i + 4096, pc.seed)); float a = float(h.x >> 8) / 16777216., b = float(h.y >> 8) / 16777216.; return sqrt(-2 * log(max(a, 1e-7))) * vec2(cos(TAU * b), sin(TAU * b)); }
+float S(vec2 k) {                                              // variance per area of k: short fetch, 9 m/s, no swell
+  float m = length(k); if (m < pc.k0 || m >= pc.k1) return 0; const float KP = .36; float B = .0062 * exp(-1.25 * sq(KP / m)) * (1 + 2.3 * exp(-sq((sqrt(m / KP) - 1) / .12) * .5)) * exp(-sq(m / 420.)); vec2 w = vec2(cos(pc.wind), sin(pc.wind)); float c = dot(k / m, w), iso = smoothstep(.5, 12., m) * .75;
+  return B * pow(m, -4.) * mix(c > 0 ? 2 / PI * c * c : 0., .5 / PI, iso);
+}
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy), i = ivec2(p.x < pc.n / 2 ? p.x : p.x - pc.n, p.y < pc.n / 2 ? p.y : p.y - pc.n); float dk = TAU / pc.L; vec2 k = vec2(i) * dk; float m = max(length(k), 1e-4), w = sqrt(9.81 * m + 7.3e-5 * m * m * m) * pc.time;
+  vec2 a = gauss(i) * sqrt(S(k) * .25) * dk, b = gauss(-i) * sqrt(S(-k) * .25) * dk; b.y = -b.y; vec2 h = cm(a, vec2(cos(w), -sin(w))) + cm(b, vec2(cos(w), sin(w)));
+  h *= float(pc.n) * float(pc.n); vec2 ih = vec2(-h.y, h.x); imageStore(I2[pc.dst], p, vec4(ih * k.x - h * k.y, h));      // i kx h + i (i kz h)
+}

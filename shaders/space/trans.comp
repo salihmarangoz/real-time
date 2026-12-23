@@ -1,0 +1,10 @@
+#version 460
+// How much light the air lets through from radius r to space, by the cosine of the zenith distance.
+#include "scene.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform PC { int dst; } pc;
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy); vec2 u = vec2(p) / vec2(255, 63); float rho = HT * u.y, r = sqrt(rho * rho + RE * RE), a = RT - r, d = a + u.x * (rho + HT - a), mu = d < 1e-3 ? 1. : clamp((HT * HT - rho * rho - d * d) / (2 * r * d), -1., 1.); vec3 od = vec3(0);
+  for (int i = 0; i < 400; i++) { float t = d * (i + .5) / 400, q = sqrt(r * r + t * t + 2 * r * mu * t); od += airExt(airAt(max(0., q - RE))) * d / 400; }
+  imageStore(I2[pc.dst], p, vec4(exp(-od), 1));
+}

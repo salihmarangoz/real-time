@@ -1,0 +1,29 @@
+#version 460
+// The frozen crown's light field. Rays leave the source on a regular grid and run through the water; every ray adds its light to
+// the voxels it passes: how much (per colour), and how long the way there was. Splitting at surfaces is decided by the dice.
+#include "scene.glsl"
+#include "crown_mesh.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer Sum { float v[]; };       // 5 per voxel: r, g, b, light * detour, light * detour^2
+// Two fields: light on its way out, whose detour is short, and the echo (light thrown back and forth between the walls) in
+// voxels twice as large; kept apart, or a little late light would blur the front.
+layout(push_constant, scalar) uniform PC { CVBuf cv; IdxBuf ci; Sum sum, echo; vec3 L; float box; vec3 lo; float cell; ivec3 dim; int tlas, n, pass, passes; vec3 ior; float split; } pc;     // detour: optical path minus straight distance, in metres
+void main() {
+  ivec2 c = ivec2(gl_GlobalInvocationID.xy); if (any(greaterThanEqual(c, ivec2(pc.n)))) return; seed(uvec3(c, pc.pass)); vec2 q = (vec2(c) + rnd2()) / pc.n * 2 - 1;
+  vec3 d = vec3(q, 1 - abs(q.x) - abs(q.y)).xzy; { float t = max(-d.y, 0.); d.xz += mix(vec2(t), vec2(-t), greaterThanEqual(d.xz, vec2(0))); } float s1 = length(d); d /= s1; float flux = 4. / (s1 * s1 * s1) / (sq(float(pc.n)) * pc.passes) * 3;     // solid angle of the grid cell; each ray carries one of three colours
+  int ch = (c.x + c.y * 2 + pc.pass) % 3; float ior = pc.ior[ch]; vec3 o = pc.L; float opt = 0; bool inside = false; vec3 hi = pc.lo + vec3(pc.dim) * pc.cell;
+  for (int i = 0; i < 40; i++) {
+    CHit h; bool ok = crownHit(pc.tlas, pc.cv, pc.ci, pc.box, o, d, 0, .25, h); float T = h.t, ni = inside ? ior : 1.;
+    vec3 a = (pc.lo - o) / d, b = (hi - o) / d, m0 = min(a, b), m1 = max(a, b); float t0 = max(max(m0.x, max(m0.y, m0.z)), 0.), t1 = min(min(m1.x, min(m1.y, m1.z)), T);
+    float ds = pc.cell * .8;
+    for (float s = t0 + ds * rnd(); s < t1; s += ds) {
+      vec3 p = o + d * s; float det = max(opt + s * ni - length(p - pc.L), 0.), w = flux * ds; bool late = det > pc.split; int m = late ? 2 : 1; ivec3 dim = pc.dim / m;
+      ivec3 v = ivec3(floor((p - pc.lo) / (pc.cell * m) + vec3(rnd(), rnd(), rnd()) - .5)); if (any(lessThan(v, ivec3(0))) || any(greaterThanEqual(v, dim))) continue;      // the dice spread it over the eight voxels around
+      uint k = 5u * (uint(v.x) + uint(dim.x) * (uint(v.y) + uint(dim.y) * uint(v.z)));
+      if (late) { atomicAdd(pc.echo.v[k + ch], w); atomicAdd(pc.echo.v[k + 3], w * det); atomicAdd(pc.echo.v[k + 4], w * det * det); } else { atomicAdd(pc.sum.v[k + ch], w); atomicAdd(pc.sum.v[k + 3], w * det); atomicAdd(pc.sum.v[k + 4], w * det * det); } }
+    if (!ok || t1 < T && i > 0) break;
+    vec3 p = o + d * T; opt += T * ni; float cs = -dot(h.n, d), eta = h.enter ? 1 / ior : ior, s2 = eta * eta * (1 - cs * cs); bool tir = s2 >= 1; float F = tir ? 1. : fresnel(h.enter ? cs : sqrt(1 - s2), ior);
+    if (rnd() < F) { d = reflect(d, h.n); float g = dot(d, h.ng); if (g < .002) d = normalize(d + h.ng * (.004 - g)); o = p + h.ng * 1e-6; }
+    else { d = refract(d, h.n, eta); float g = dot(d, h.ng); if (g > -.002) d = normalize(d - h.ng * (g + .004)); o = p - h.ng * 1e-6; inside = h.enter; }
+  }
+}

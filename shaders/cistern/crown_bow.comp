@@ -1,0 +1,14 @@
+#version 460
+// The light in the air around the round drop, in a picture of its own (Frame::over): it is in focus with the drop while the crown behind isn't.
+#include "crown_field.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { MacroBuf b; int dst; } pc;
+void main() {
+  ivec2 c = ivec2(gl_GlobalInvocationID.xy), n = imageSize(I2[pc.dst]); if (any(greaterThanEqual(c, n))) return; M = pc.b.m; vec3 v = M.pos - M.ball.xyz, sum = vec3(0); float jit = fract(52.9829189 * fract(dot(vec2(c), vec2(.06711056, .00583715)))); int k = 1;
+  for (int i = 0; i < k; i++) {                         // four rays where the drop's edge runs through the pixel
+    vec2 q = (vec2(c) + (k == 1 ? vec2(.5) : vec2(i & 1, i >> 1) * .5 + .25)) / vec2(n) * 2 - 1; vec3 d = normalize(M.fwd + M.right * q.x * M.tx - M.up * q.y * M.ty); float b = dot(v, d), D = b * b - dot(v, v) + sq(M.ball.w), S = D > 0 ? -b - sqrt(D) : 1.;
+    if (i == 0 && k == 1 && abs(sqrt(max(dot(v, v) - b * b, 0.)) - M.ball.w) < -b * M.ty * 3. / n.y) { k = 4; i = -1; continue; }
+    sum += bowGlow(M.pos, d, S, 0, 0, false, M.bowNear > 2.2 ? 72 : 144, .02, jit); }          // longer steps near the drop leave a pattern of dots where the cone of light has its edge
+  // behind the red at the rim yellow, green and blue follow, but each lies on the white that it encloses: without most of that white all of them can be seen
+  sum /= k; sum = (sum - .88 * M.bowBite * min(sum.r, min(sum.g, sum.b))) * (1 + 1.2 * M.bowBite); float l = lum(sum); imageStore(I2[pc.dst], c, vec4(max(l + (sum - l) * M.pure, vec3(0)), 1));          // the film mixes the colours a little, and those of a spectrum begin at the edge of what a screen can show
+}

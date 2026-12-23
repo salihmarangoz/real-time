@@ -1,0 +1,13 @@
+#version 460
+#include "waves.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+  P = pc.b.p; pxAngle = 2 * P.ty / P.h; ivec2 px = ivec2(gl_GlobalInvocationID.xy); if (px.x >= P.w || px.y >= P.h) return; vec2 q = (vec2(px) + .5) / vec2(P.w, P.h) * 2 - 1;
+  o = P.pos; d = normalize(P.fwd + P.right * q.x * P.tx - P.up * q.y * P.ty); if (abs(d.x) < 1e-5) d.x = 1e-5; if (abs(d.z) < 1e-5) d.z = 1e-5; D0 = P.pos - P.pos0; D1 = d - normalize(P.fwd0 + P.right0 * q.x * P.tx - P.up0 * q.y * P.ty); ahead = dot(d, P.fwd);
+  vec3 solid, water; float z; see(solid, water, z); vec3 c = solid + water; if (any(isnan(c)) || any(isinf(c))) c = solid = water = vec3(0); float corner = 1 - .82 * P.words * exp(-sq((q.x - .8) / .34) - sq((q.y - .87) / .13)); c *= corner;
+  if (P.stone > 0) {      // the bands turn into the hall, whose picture is there already: first its stone shows where they are bright, then everywhere
+    vec3 hall = max(imageLoad(I2[pc.hdr], px).rgb * 3, vec3(1e-4)); const float MID = .3; c = pow(max(c * P.exposure, vec3(1e-4)), vec3(1 - P.whole)) * pow(hall / MID, vec3(P.stone)) * pow(MID, P.whole) * P.lift / P.exposure; }
+  if (P.dawn < 1) z = P.focus, c = pow(max(c * P.exposure, vec3(1e-3)), vec3(P.dawn)) * pow(max(imageLoad(I2[pc.hdr], px).rgb * P.before, vec3(1e-3)), vec3(1 - P.dawn)) / P.exposure;
+  if (pc.air >= 0) imageStore(I2[pc.air], px, vec4(water * corner, 1)), c = solid * corner;
+  imageStore(I2[pc.hdr], px, vec4(c, 1)); imageStore(I2[pc.depth], px, vec4(z));
+}

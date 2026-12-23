@@ -1,0 +1,11 @@
+#version 460
+// Shots from inside the cloud: everything comes from the sky module, the city only shows through its gaps
+#include "main.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { ParamBuf b; int hdr, depth; } pc;
+void main() {
+  setup(pc.b); ivec2 px = ivec2(gl_GlobalInvocationID.xy); if (px.x >= P.w || px.y >= P.h) return; vec2 at = vec2(px) + .5, uv = at / vec2(P.w, P.h); float l, r = grainAt(px), front; vec3 d = rayAt(at, l), c; Hit h; h.kind = NONE; if (skyView(uv, front).a > .02) h = trace(P.pos, d, .05, 60000.);
+  if (h.kind == NONE) c = skyMiss(P.pos, d, uv, pxAngle, r);
+  else { c = vec3(0); for (int i = 0; i < 2; i++) { vec2 o = vec2(.25, .12) * (i * 2 - 1); vec3 e = rayAt(at + o, l); h = trace(P.pos, e, .05, 60000.); vec3 X = P.pos + e * h.t; c += h.kind == NONE ? vec3(0) : h.kind == SEA ? sea(X, e, h.t, 0., vec2(r, fract(r * 7.31))) + seaE * seaF : shade(h, X, e, 0., h.t * pxAngle); } c = skyOver(c * .5, P.pos, d, h.t, uv, pxAngle, r); }
+  if (any(isnan(c)) || any(isinf(c))) c = vec3(0); imageStore(I2[pc.hdr], px, vec4(c, 1)); imageStore(I2[pc.depth], px, vec4(min(skyDist, 1e9) / l));
+}

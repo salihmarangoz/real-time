@@ -1,0 +1,19 @@
+#version 460
+// Bar 103: the Moon itself, in the middle of the Earth's shadow. Copper, lit by all sunsets of the world at once; then by the lightning.
+#include "witness.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { WitnessBuf b; vec3 moon, axis; mat3 frame; int face, dst; float copper, call; vec3 site; } pc;      // moon: its middle seen from the camera (km); axis: from the Earth's shadow's middle line to it; frame: columns, the Moon's own axes; site: the place that calls
+const float R = 1737.4;
+vec4 ground(vec2 px) {
+  vec2 s = px / vec2(W.w, W.h) * 2 - 1; vec3 d = normalize(W.fwd + W.right * s.x * W.tx - W.up * s.y * W.ty); float mb = dot(pc.moon, d), mh = length(cross(pc.moon, d)), w = mb * W.px, cover = clamp((R - mh) / w + .5, 0., 1.); if (cover <= 0) return vec4(0);
+  float t = mb - sqrt(max(R * R - mh * mh, 0.)); vec3 n = normalize(d * t - pc.moon), q = n * pc.frame; float a = acos(clamp(q.x, -1., 1.)); vec2 uv = normalize(q.yz + 1e-9) * a / radians(105.); vec4 m = tex2l(pc.face, CLAMP, vec2(uv.x, -uv.y) * .5 + .5, max(0., log2(w / R * 1024 / radians(105.) / max(dot(n, -d), .2)) - .4));
+  vec3 e = normalize(cross(vec3(0, 0, 1), q)), k = cross(q, e), nn = normalize(pc.frame * (q - (e * m.x + k * m.y) * 1.25 * smoothstep(.04, .42, dot(n, -d))));      // seen edge-on, one pixel holds many slopes, and their mean is flat
+  float nv = max(dot(nn, -d), .02), nl = max(dot(nn, W.L), 0.), alb = pow(m.z * 1.05, 1.85) * 1.14, ph = nl / (nl + nv) * 2; vec3 tint = mix(vec3(1), vec3(sqrt(m.w), 1, 1 / sqrt(m.w)), .6);
+  float off = length(pc.axis + n * R - W.L * dot(n * R, W.L)) / 4600; vec3 glow = mix(vec3(.60, .125, .030), vec3(1.30, .56, .25), smoothstep(.0, .95, off * off * 1.6)) * (.45 + 1.5 * off * off); glow += vec3(.10, .22, .30) * pow(sat(off - .55), 2.) * 3;
+  vec3 L = alb * tint * (glow * pc.copper + strokeAt(n * R) * 1.15 / PI) * ph; return vec4(L * cover, cover);
+}
+void main() {
+  WB = pc.b; W = WB.w; ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= W.w || p.y >= W.h) return; vec4 c = vec4(0); for (int i = 0; i < 4; i++) c += ground(vec2(p) + vec2(i & 1, i >> 1) * .5 + .25) * .25;
+  vec2 s = (vec2(p) + .5) / vec2(W.w, W.h) * 2 - 1; vec3 d = W.sky * (W.fwd + W.right * s.x * W.tx - W.up * s.y * W.ty); float z = dot(d, W.bF); vec3 B = tex2l(W.back, CLAMP, vec2(dot(d, W.bR) / (z * W.bx), -dot(d, W.bU) / (z * W.by)) * .5 + .5, 0).rgb, o = c.rgb + B * (1 - c.a);
+  vec3 g = pc.moon + pc.site * R; float gz = dot(g, W.fwd); vec2 at = vec2(.5 + .5 * dot(g, W.right) / (gz * W.tx), .5 - .5 * dot(g, W.up) / (gz * W.ty)) * vec2(W.w, W.h); o += vec3(.85, .93, 1.) * pc.call * exp(-dot(vec2(p) + .5 - at, vec2(p) + .5 - at) / 1.1); imageStore(I2[pc.dst], p, vec4(o, 1));
+}

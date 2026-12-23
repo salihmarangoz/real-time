@@ -1,0 +1,15 @@
+#version 460
+// All light that comes from the stones at this moment, for the whole hall: what each flash sent out so and so long ago times its table (laser_gather.comp). One picture for red, green and blue each, and the same as it was 10 m of light earlier, for the mirror.
+#include "laser.glsl"
+layout(local_size_x = 4, local_size_y = 3, local_size_z = 4) in;
+layout(push_constant, scalar) uniform PC { BeamsBuf beams; ivec3 now, then; } pc;
+void main() {
+  B = pc.beams; const ivec3 c = ivec3(gl_GlobalInvocationID); const vec3 x = CORNER + (vec3(c) + .5) * CELL;
+  for (int w = 0; w < 2; w++) {
+    vec4 s[3] = vec4[3](vec4(0), vec4(0), vec4(0)); const float t = B.b.now - 10 * w;
+    for (int i = 0; i < B.b.lamps; i++) {
+      Lamp q = B.b.lamp[i]; float u = t - q.at - length(x - q.p) * (x.y < 0 ? IOR : 1.); if (q.echo == 0ul || u <= 0) continue; ivec3 k = c - ivec3(q.from.x, 0, q.from.y); if (any(lessThan(k, ivec3(0))) || any(greaterThanEqual(k, NEAR))) continue;
+      const uint at = uint((k.z * NEAR.y + k.y) * NEAR.x + k.x) * ECHO; vec4 e = vec4(0); for (int j = 0; j < ECHO; j++) { float wide = j == 0 ? LATER[1] : j == ECHO - 1 ? 14. : .5 * (LATER[j + 1] - LATER[j - 1]); vec4 a = echoOf(EchoBuf(q.echo).v[at + j]); a.x = abs(a.x); e += a * flash(q, u - LATER[j], wide); }
+      vec2 edge = vec2(min(k.xz, NEAR.xz - 1 - k.xz)); e *= q.after * smoothstep(0., 4., min(edge.x, edge.y) + .5); for (int h = 0; h < 3; h++) s[h] += e * q.col[h]; }
+    for (int h = 0; h < 3; h++) imageStore(I3[w == 0 ? pc.now[h] : pc.then[h]], c, s[h]); }
+}

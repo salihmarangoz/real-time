@@ -1,0 +1,30 @@
+#version 460
+// The light in the vapour for this frame's camera: what the droplets at a place send towards the eye, per extinction. In cells of 8 x 8
+// pixels, ever deeper with the distance, for light is smoother than the vapour: vapour.comp marches through it. rgb: that light; in a
+// second volume where the most of it comes from and how much of it comes from there
+#include "bindless.glsl"
+#include "light.glsl"
+#include "sky/bolt.glsl"
+#include "sky/vapour.glsl"
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
+layout(push_constant, scalar) uniform PC { SkyBuf b; VapourBuf v; int dst, from; vec3 pos, fwd, right, up; float tx, ty; } pc;
+// Cubic B-spline from eight trilinear taps: the light's cells are 50 m wide and more, and a spark that has just begun to shine fills only a few of them; straight ramps between them show as a box of light
+vec3 rounded(int t, vec3 n, vec3 u) {
+  vec3 x = u * n - .5, i = floor(x), f = x - i, e = 1 - f, w1 = (4 - 6 * f * f + 3 * f * f * f) / 6, w3 = f * f * f / 6, a = e * e * e / 6 + w1, b = 1 - a, p = (i - .5 + w1 / a) / n, q = (i + 1.5 + w3 / b) / n; vec3 s = vec3(0);
+  for (int k = 0; k < 8; k++) { bvec3 o = bvec3(k & 1, k & 2, k & 4); vec3 w = mix(a, b, o); s += tex3l(t, BORDER0, mix(p, q, o), 0).rgb * (w.x * w.y * w.z); } return s;
+}
+void main() {
+  skySetup(pc.b); VP = pc.v; ivec3 c = ivec3(gl_GlobalInvocationID), n = imageSize(I3[pc.dst]); if (any(greaterThanEqual(c, n))) return; vec2 q = (vec2(c.xy) + .5) / vec2(n.xy) * 2 - 1; vec3 o = pc.pos, d = normalize(pc.fwd + pc.right * q.x * pc.tx - pc.up * q.y * pc.ty);
+  float t0 = glowDepth(float(c.z) - .5), t1 = glowDepth(float(c.z) + .5), t = glowDepth(float(c.z)); vec3 p = o + d * t, S = vec3(0), F = vec3(0), u = (p - VP.lo) / (VP.cell * vec3(VP.n)); if (any(lessThan(u, vec3(-.02))) || any(greaterThan(u, vec3(1.02)))) { imageStore(I3[pc.dst], c, vec4(0)); imageStore(I3[pc.from], c, vec4(0)); return; }
+  for (int i = 0; i < SKY.live; i++) {
+    // light that has lost its way (stream.comp); half of it still comes from the channel's side
+    float y0 = SKY.s[i].air != 0 ? 0. : SKY.s[i].coarse.s[SKY_AIR].a.y, y1 = SKY.s[i].coarse.s[SKY_AIR + SKY_IN - 1].b.y, gap = max(max(y0 - p.y, p.y - y1), 0.); vec2 ax = boltAxis(i, p.y);
+    vec3 w, far = rounded(SKY.s[i].light, vec3(SKY.s[i].n), (p - SKY.s[i].lo) / (SKY.s[i].cell * vec3(SKY.s[i].n))) / (4 * PI); S += far; vec3 away = vec3(p.x - ax.x, p.y < y0 ? -gap : gap, p.z - ax.y); F += away * (.55 * lum(far) / sqrt(dot(away, away) + 1.5e4));
+    vec3 e = boltField(i, 2, p, w); if (SKY.s[i].air != 0) e += boltField(i, 0, p, w); if (e.r + e.b < 1e-9) continue; float T = tex3l(SKY.s[i].shade, CLAMP, u, 0).x, an = min(length(w), 1.), k = dot(w, -d) / max(an, 1e-4);
+    // the cell's mean of 1 / distance to the channel, for the ray may pass right beside it
+    vec2 a = ax - o.xz; float dh = max(length(d.xz), 1e-3), sm = dot(a, d.xz) / (dh * dh), b = sqrt(max(dot(a, a) - sq(sm * dh), 0.) + sq(boltAxis3(i, p.y).z) + gap * gap) / dh, near = (asinh((t1 - sm) / b) - asinh((t0 - sm) / b)) * sqrt(b * b + sq(t - sm)) / (t1 - t0);
+    vec3 g = e * (SKY.s[i].gain * near * mix((T * T + .4 * T) / (4 * PI), T * T * (.8 * hg(k, .84) + .2 * hg(k, 0)) + .4 * T * hg(k, .5), an)); S += g; F += w * lum(g); }
+  if (SKY.glow.r > 0) { vec3 g = SKY.glow * (sq(tex3l(VP.under, CLAMP, u, 0).x) * exp(-sq(length(p.xz - vec2(300, -900)) / 5200.) - max(p.y - 1450, 0.) / 550)); S += g + lum(SKY.glow) * vec3(.040, .052, .072) * smoothstep(500., 2600., t); F.y += .7 * lum(g); }      // the city's lamps, from below, and what is left of far lightning: it lifts the distance off the black of what is near
+  if (SKY.sunE > 0) { float tau = 0, x = 0, ds = 20, m = 1, f = 1, k = dot(d, SKY.sun); for (int j = 0; j < 12; j++) { tau += vapour(p + SKY.sun * (x + .5 * ds), ds) * ds; x += ds; ds *= 1.4; } for (int j = 0; j < 4; j++) { S += SKY.sunE * m * exp(-tau * THICK * f) * mix(1 / (4 * PI), hg(k, .8 * f), .7); m *= .6; f *= .4; } S += SKY.sunE * vec3(.012, .018, .028); F = -SKY.sun * lum(S) * .7; }      // daylight, to judge shapes
+  imageStore(I3[pc.dst], c, vec4(S * SKY.cloudGain, 1)); imageStore(I3[pc.from], c, vec4(F / max(lum(S), 1e-9), 1));
+}

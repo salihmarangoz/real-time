@@ -1,0 +1,14 @@
+#version 460
+// The mist between the eye and the first surface, summed up along the view: a grid aligned with the camera, each slice holding
+// the light scattered on the way there. Smooth by construction, so no dice and no grain.
+#include "crown_field.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { MacroBuf b; int dst; } pc;
+void main() {
+  ivec2 c = ivec2(gl_GlobalInvocationID.xy); M = pc.b.m; ivec3 n = imageSize(I3[pc.dst]); if (any(greaterThanEqual(c, n.xy))) return; vec2 q = (vec2(c) + .5) / vec2(n.xy) * 2 - 1; vec3 o = M.pos, d = normalize(M.fwd + M.right * q.x * M.tx - M.up * q.y * M.ty), sum = vec3(0);
+  float t0, t1, s0 = airS(0), r0 = 0; bool any_ = span(o, d, 1e9, t0, t1); vec3 inv = 1 / (vec3(M.dim) * M.cell); imageStore(I3[pc.dst], ivec3(c, 0), vec4(0));
+  for (int i = 1; i < n.z; i++) {
+    float s1 = airS(float(i) / (n.z - 1)), a = max(s0, t0), b = min(s1, t1);
+    if (any_ && b > a) { vec3 p = o + d * .5 * (a + b), v = p - M.L; float ra = length(o + d * a - M.L), rb = length(o + d * b - M.L), lod = max(log2((b - a) / M.cell) - 1., 0.); sum += (field(M.light, M.path, (p - M.lo) * inv, lod, ra, rb, M.bite, 1, 1) + field(M.light2, M.path2, (p - M.lo) * inv, lod - 1, ra, rb, 0, 0, 1) * M.echo) * reach(v, length(v), d, false) * haze(p) * (b - a); }
+    imageStore(I3[pc.dst], ivec3(c, i), vec4(sum, 1)); s0 = s1; }
+}

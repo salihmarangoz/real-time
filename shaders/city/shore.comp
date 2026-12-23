@@ -1,0 +1,12 @@
+#version 460
+// Once while loading: which lit facades can be mirrored in the water before them? The others get strength 0.
+#include "bindless.glsl"
+#include "lamps.glsl"
+layout(local_size_x = 64) in;
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer Walls { Lamp l[]; };       // c holds the normal
+layout(push_constant, scalar) uniform PC { Walls w; uint n; int tlas; } pc;
+void main() {
+  uint k = gl_GlobalInvocationID.x; if (k >= pc.n) return; Lamp L = pc.w.l[k]; bool wet = false;
+  for (float s = 12; s < 200 && !wet; s *= 1.8) { vec3 W = vec3(L.p.x + L.c.x * s, .2, L.p.z + L.c.z * s), u = L.p + L.c * .5 - W; float l = length(u); rayQueryEXT q; rayQueryInitializeEXT(q, AS[pc.tlas], gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT, 1, W, 0, u / l, l); rayQueryProceedEXT(q); wet = rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT; }
+  pc.w.l[k].i = wet ? L.i : 0; pc.w.l[k].c = vec3(1, .72, .44);
+}

@@ -1,0 +1,15 @@
+#version 460
+// What every tent of the impulse responses is worth this frame: mean emission under the tent, for light of every age (rows).
+// Columns: four groups of tents, each in r, g, b.
+#include "bindless.glsl"
+#include "light.glsl"
+#include "sky/transport.glsl"
+layout(local_size_x = 4, local_size_y = 16) in;
+layout(push_constant, scalar) uniform PC { Wave wave; int dst; float gain; } pc;
+void main() {
+  ivec2 c = ivec2(gl_GlobalInvocationID.xy); if (c.x >= 12 || c.y >= ECHO_ROWS) return; float u = float(c.y) * ECHO_MAX / float(ECHO_ROWS - 1); int ch = c.x % 3; vec4 r = vec4(0);
+  for (int k = 0; k < 4; k++) { int i = c.x / 3 * 4 + k; float a = tentAt(i - 1), b = tentAt(i), d = tentAt(i + 1), s = 0;
+    for (int side = 0; side < 2; side++) { float x0 = side == 0 ? a : b, x1 = side == 0 ? b : d; if (x1 <= x0) continue; const int K = 6; float F0 = waveF(pc.wave, u + x0)[ch]; for (int j = 1; j <= K; j++) { float q = float(j) / K, F1 = waveF(pc.wave, u + mix(x0, x1, q))[ch], w = (float(j) - .5) / K; s += (F1 - F0) * (side == 0 ? w : 1 - w); F0 = F1; } }
+    r[k] = s / (.5 * (d - a)); }
+  imageStore(I2[pc.dst], c, r * pc.gain * 1e-3);
+}

@@ -1,0 +1,24 @@
+// The ground between the houses: slabs, asphalt, grass, bare earth; the crowns of trees; stone and lead of the monuments. As in house.glsl everything is filtered to the width of a pixel.
+float puddles(vec3 X, float w) { return smoothstep(.42, .70, cloudy(X, .007, w).z * .8 + cloudy(X, .037, w).x * .2); }      // how much water stands there: broad films, few edges
+
+// Which paved field a point lies in: irregular pieces some 60 m wide, laid by different hands. x: a seed, y: metres to the field's edge
+vec2 field(vec2 p) {
+  vec2 q = p / 58., c = floor(q), o = vec2(0); float d1 = 9, d2 = 9; uint best = 0u; for (int i = 0; i < 9; i++) { vec2 g = c + vec2(i % 3 - 1, i / 3 - 1); uint s = seedOf(uint(int(g.x) + 7000), uint(int(g.y) + 7000)); vec2 e = g + vec2(hash1(s), hash1(s + 1u)) - q; float d = dot(e, e); if (d < d1) { d2 = d1; d1 = d; best = s; } else d2 = min(d2, d); }
+  return vec2(hash1(best + 2u), (sqrt(d2) - sqrt(d1)) * 29); }
+// Slabs of 60 x 90 cm in broken rows, or small setts, here and there crossed by bands of dark granite; each stone lies a little askew and is worn in its own way, so that a stroke's light runs over them stone by stone
+void paving(inout Mat m, Hit h, vec3 X, vec3 d, float fp) {
+  float w = fp / max(-dot(d, h.ng), .08), wet = puddles(X, w); vec2 F = field(X.xz); float an = F.x * 40, p2 = fract(F.x * 7), p3 = fract(F.x * 31); vec2 q = mat2(cos(an), sin(an), -sin(an), cos(an)) * X.xz, size = p3 < .5 ? vec2(.9, .6) : vec2(.24, .16); float row = floor(q.y / size.y), x = q.x / size.x + .5 * mod(row, 2.); uint s = seedOf(uint(int(row) + 40000), uint(int(floor(x)) + 40000)); vec4 big = cloudy(X, .031, w), fine = cloudy(X, .23, w);
+  float t1 = hash1(s), t2 = hash1(s + 1u), t3 = hash1(s + 2u), seen = sat(1.7 - w / size.y * .75), joint = max(every(q.y, size.y, 0., .016, w), pulse(x, w / size.x, 0., .016 / size.x)), step_ = 4 + 5 * p2, bands = p2 < .38 && p3 < .5 ? max(every(q.x, step_, 0., .6, w), every(q.y, step_, 0., .6, w)) : 0., kerb = band(F.y, 0., .35, w);
+  m.alb = mix(mix(vec3(.155, .146, .130), vec3(.118, .115, .113), big.z), vec3(.167, .135, .107), step(.8, p2)) * (.72 + .56 * big.x) * (.84 + .32 * fine.y) * (.78 + .44 * p3) * (1 + (t1 - .5) * .5 * seen) * (1 - .30 * bands) * (1 - .4 * joint) * (1 + .25 * kerb) * (1 - .3 * wet);
+  m.n = normalize(h.n + vec3(t2 - .5, 0, t3 - .5) * (.030 * seen * (1 - wet))); m.var = vec2(.0010 * (1 - seen * .7) + .012 * (1 - wet)); m.rough = mix(.22 + .20 * big.y, .10, wet); m.film = mix(.30 + .5 * mix(.5, t1, seen) * (.5 + fine.z), .9, wet) * (1 - .6 * joint);
+}
+// Asphalt: tar with patches, polished where the wheels run, water in the hollows; on the bridges, whose uv are metres along and across, lanes of 3.6 m
+void asphalt(inout Mat m, Hit h, vec3 X, vec3 d, float fp) {
+  float w = fp / max(-dot(d, h.ng), .08), wet = puddles(X + 31, w); vec4 big = cloudy(X, .045, w), fine = cloudy(X, .33, w); vec2 c = floor(X.xz / vec2(5.3, 3.7)); float patch_ = step(.86, hash1(seedOf(uint(int(c.x) + 9000), uint(int(c.y) + 9000)))) * sat(1.5 - w * .5);
+  m.alb = vec3(.060, .060, .063) * (.55 + .9 * big.x) * (.75 + .5 * fine.y) * (1 - .4 * patch_) * (1 - .3 * wet); m.var = vec2(.010 * (1 - wet)); m.rough = mix(.27, .09, wet); m.film = mix(.45 + .5 * fine.z, 1., wet);
+  if (h.num >= 1048576u) { float ez = max(-dot(d, h.ng), .02), v = abs(h.uv.y); vec2 e = vec2(dot(d, normalize(h.T)), dot(d, normalize(h.B))), fw = fp * sqrt(1 + e * e / (ez * ez)); m.alb = mix(m.alb, vec3(.40, .40, .37) * (.6 + .6 * fine.y), .85 * max(every(v - 4.02, 3.6, 0., .16, fw.y) * every(h.uv.x, 12., 0., 4., fw.x), band(v, .95, 1.12, fw.y))); }
+}
+void grass(inout Mat m, Hit h, vec3 X, vec3 d, float fp) { float w = fp / max(-dot(d, h.ng), .08); vec4 big = cloudy(X, .05, w), fine = cloudy(X, .4, w); m.alb = mix(vec3(.050, .070, .024), vec3(.085, .074, .036), smoothstep(.45, .75, big.z)) * (.35 + 1.0 * big.y) * (.55 + .9 * fine.x); m.rough = .55; m.var = vec2(.10); m.film = .22 * fine.x; m.open = .8; }
+void earth(inout Mat m, Hit h, vec3 X, vec3 d, float fp) { float w = fp / max(-dot(d, h.ng), .08), wet = puddles(X, w); vec4 big = cloudy(X, .04, w), fine = cloudy(X, .3, w); m.alb = mix(vec3(.17, .155, .13), vec3(.11, .10, .085), big.y) * (.5 + big.x) * (.7 + .6 * fine.y) * (1 - .35 * wet); m.var = vec2(.02 * (1 - wet)); m.rough = mix(.36, .10, wet); m.film = mix(.25 + .3 * fine.z, .9, wet); }      // close to paving, for the map gives it by the triangle, in long teeth along the roads
+// Leaves: each clump has its own green, the inside is dark; a wet leaf shines a little, never like snow
+void crown(inout Mat m, Hit h, vec3 X, vec3 d, float fp) { vec4 big = cloudy(X, .11, fp), fine = cloudy(X, .7, fp); m.alb = mix(vec3(.034, .056, .017), vec3(.060, .062, .022), big.z) * (.35 + .9 * big.y) * (.5 + fine.x); m.var = vec2(.08); m.rough = .45; m.film = .10; m.open = .55; }

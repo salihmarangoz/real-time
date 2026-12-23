@@ -1,0 +1,16 @@
+#version 460
+// What lies at infinity, spread over the lens's opening: an exact sum over the discs of light, made once per shot. Nine blades, a little brighter at the
+// rim; towards the corners the barrel of the lens cuts into the disc (cat's eyes)
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { int src, dst, w, h; float r, cat, clip_; } pc;
+float opening(vec2 o, vec2 k) {                        // how much of the lens lets light through at o, pixels from the middle of the disc
+  float l = length(o), a = l > 0 ? atan(o.y, o.x) + .21 + TAU : 0., m = cos(PI / 9) / cos(mod(a, TAU / 9) - PI / 9), e = l / mix(1., m, .55);
+  return clamp(pc.r - e + .5, 0., 1.) * clamp(pc.r * 1.08 - length(o + k) + .5, 0., 1.) * mix(.86, 1.25, smoothstep(.55, .97, e / pc.r));
+}
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= pc.w || p.y >= pc.h) return; if (pc.r < .6) { imageStore(I2[pc.dst], p, texelFetch(T2[pc.src], p, 0)); return; }
+  int R = int(ceil(pc.r)) + 1; vec4 s = vec4(0); float ws = 0; vec2 k = ((vec2(p) + .5) / vec2(pc.w, pc.h) * 2 - 1) * pc.cat * pc.r; ivec2 hi = ivec2(pc.w, pc.h) - 1;
+  const int n = 2 * R + 1; for (int i = 0; i < n * n; i++) { int x = i % n - R, y = i / n - R; float w = opening(vec2(x, y), k); if (w > 0) { s += min(texelFetch(T2[pc.src], clamp(p - ivec2(x, y), ivec2(0), hi), 0), vec4(pc.clip_)) * w; ws += w; } }
+  imageStore(I2[pc.dst], p, s / ws);
+}

@@ -1,0 +1,17 @@
+#version 460
+// Two maps of the Medusa block: how far a point of the water is from the stone (negative inside), and what the lamp sees of her, for the shadow in the mist.
+#include "scene.glsl"
+#include "medusa_head.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { HeadBuf h; vec3 L; int dst, n, mode; } pc;
+void main() {
+  HD = pc.h.h; ivec2 px = ivec2(gl_GlobalInvocationID.xy); vec2 u = (vec2(px) + .5) / float(pc.n); rayQueryEXT q;
+  if (pc.mode == 1) {
+    vec2 e = (u * 2 - 1) * HD.mTan; vec3 d = normalize(HD.mF + HD.mR * e.x + HD.mU * e.y); rayQueryInitializeEXT(q, AS[HD.tlas], gl_RayFlagsOpaqueEXT, 255, pc.L, 0, d, 30.); rayQueryProceedEXT(q);
+    imageStore(I2[pc.dst], px, vec4(rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT ? rayQueryGetIntersectionTEXT(q, true) : 1e6)); return;
+  }
+  vec2 s = HD.shoreO + u / HD.shoreS; vec3 o = hallOf(vec3(s.x, HD.water, s.y)); float t = .06, in_ = 0;
+  for (int i = 0; i < 96; i++) { float a = float(i) * TAU / 96; vec3 d = vec3(cos(a), 0, sin(a)); rayQueryInitializeEXT(q, AS[HD.tlas], gl_RayFlagsOpaqueEXT, 255, o, 0, d, 2.); rayQueryProceedEXT(q);
+    if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) { in_--; continue; } vec3 v[3]; rayQueryGetIntersectionTriangleVertexPositionsEXT(q, true, v); in_ += dot(turn(cross(v[1] - v[0], v[2] - v[0])), d) > 0 ? 1. : -1.; t = min(t, rayQueryGetIntersectionTEXT(q, true)); }
+  imageStore(I2[pc.dst], px, vec4(in_ > 0 ? -t : t));
+}

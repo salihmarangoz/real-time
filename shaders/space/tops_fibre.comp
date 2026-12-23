@@ -1,0 +1,17 @@
+#version 460
+// The fibres of an anvil: noise smeared along the way the ice streams (line integral convolution), first over a kilometre, then that picture once more over thirty, with
+// long steps: so threads get as long and as thin as in real ice. r, g: strands of 100 to 400 m, b, a: of .4 to 1.5 km, each for two depths, so that a ray that sinks
+// through the cloud meets one layer of hair behind the other
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { int dst, src, flow, noise; float size; } pc;      // src < 0: first pass
+void main() {
+  ivec2 c = ivec2(gl_GlobalInvocationID.xy); vec2 q0 = ((vec2(c) + .5) / vec2(imageSize(I2[pc.dst])) - .5) * pc.size; bool first = pc.src < 0; vec4 s = vec4(0), sum = vec4(0); int N = first ? 12 : 34;
+  for (int side = -1; side <= 1; side += 2) { vec2 q = q0; float l = 0; for (int i = 0; i < N; i++) {
+    float u = (i + .5) / N, h = first ? .08 : .2 + .5 * u; vec4 k = vec4(h); vec2 z = q / pc.size + .5; if (!first) { k.xy *= exp(-l * l / 70); k.zw *= exp(-l * l / 160); s += k * tex2l(pc.src, REPEAT, z, 0); }
+    else { vec2 w = q + 3.2 * (tex3l(pc.noise, REPEAT, vec3(q / 13, .37), 0).yz - .5);      // or threads would stand as evenly as the teeth of a comb
+      s += k * vec4(tex3l(pc.noise, REPEAT, vec3(w / 1.9, dot(q, vec2(.031, .023))), 0).yz, tex3l(pc.noise, REPEAT, vec3(w / 6.7, dot(q, vec2(.013, -.009)) + .3), 0).zy); }
+    sum += k; q += normalize(tex2l(pc.flow, CLAMP, z, 0).xy) * (h * side); l += h; } }
+  s = s / sum - .5; float p = first ? 0 : tex3l(pc.noise, REPEAT, vec3(q0 / 61, .83), 0).y;      // here combed, there smooth
+  imageStore(I2[pc.dst], c, clamp((first ? s * vec4(3, 3, 2.4, 2.4) : s * vec4(3.4, 3.4, 2.6, 2.6) * mix(.35, 1.5, smoothstep(.38, .60, p))) + .5, 0., 1.));
+}

@@ -1,0 +1,6 @@
+#version 460
+// One ray for the CPU while loading: how far to the first thing in the way?
+#include "bindless.glsl"
+layout(local_size_x = 1) in;
+layout(push_constant, scalar) uniform PC { PF dst; vec3 o, d; int tlas; } pc;
+void main() { rayQueryEXT q; rayQueryInitializeEXT(q, AS[pc.tlas], gl_RayFlagsOpaqueEXT, 1, pc.o, 0, pc.d, 1e5); rayQueryProceedEXT(q); pc.dst.v[0] = rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 1e9 : rayQueryGetIntersectionTEXT(q, true); }

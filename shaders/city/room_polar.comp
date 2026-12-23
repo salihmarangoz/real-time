@@ -1,0 +1,12 @@
+#version 460
+// Per plane through camera and hole (al, one thread each) the running integral over the angle at the hole (be) of the light that
+// comes through it, and of what the furniture stops of it: see beam() in room.glsl. A texel holds the integral up to its middle.
+#include "city/room.glsl"
+layout(local_size_x = 64) in;
+layout(push_constant, scalar) uniform PC { RoomBuf b; int dst, gone, na, nb; } pc;
+void main() {
+  R = pc.b.p; int k = int(gl_GlobalInvocationID.x); float da = (R.al1 - R.al0) / pc.na, db = (R.be1 - R.be0) / pc.nb, al = R.al0 + (k + .5) * da; vec3 q = R.q1 * cos(al) + R.q2 * sin(al), sum = vec3(0); vec2 less = vec2(0); float where = 0;
+  for (int i = 0; i < pc.nb; i++) {
+    float be = R.be0 + (i + .5) * db, wide = max(db, da * sin(be)); vec3 w = R.a * cos(be) + q * sin(be), e = w.x > 0 ? city(-w, wide, false) * (w.x * db) : vec3(0); vec2 g = lum(e) > 0 ? lum(e) * tex2l(R.veil, CLAMP, wideUv(-w), log2(max(wide * 576 / R.wty, 1.))).rg : vec2(0);
+    imageStore(I2[pc.dst], ivec2(k, i), vec4(sum + .5 * e, where + .5 * lum(e) * be)); imageStore(I2[pc.gone], ivec2(k, i), vec4(less + .5 * g, 0, 0)); sum += e; less += g; where += lum(e) * be; }
+}

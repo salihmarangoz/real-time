@@ -1,0 +1,28 @@
+#version 460
+// All the sunsets of the world at once: the air at the Earth's edge, lit from behind, as somebody sees it who hangs in the Earth's shadow. Rows: height
+// of the line of sight over the limb, 0 to 96 km; columns: angle around the disc. The Sun's rays are reddened by the air they graze, bent by it (1.2
+// degrees in all at sea level) and spread by the bending; then the air behind and before the limb scatters them towards us, and dims them once more.
+#include "witness_sky.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+float erf_(float x) { float q = x * x; return sign(x) * sqrt(max(0., 1 - exp(-q * (1.2732 + .147 * q) / (1 + .147 * q)))); }
+float bend(float z) { return .0206 * exp(-max(z, 0.) / 7.6); }
+const vec3 OZ = vec3(2.1e-3, 1.9e-3, 1e-4);              // ozone, per km. It takes orange, so in light that has come a long way through it, at the wavelengths of the screen's red, more than usual tables for 680 nm say: that's where the blue of twilight comes from
+const float DUST = 1.6e-4;                              // the haze of the stratosphere, 14 to 26 km, per km
+float dust(float h) { return exp(-sq((h - 19) / 6)); }
+// optical depth of a ray whose lowest point lies z km high, from space up to u km past that point
+vec3 chord(float z, float u) {
+  float R = RE + z; vec3 o = RAY * exp(-z / 8) * sqrt(PI * R * 8 / 2) * (1 + erf_(u / sqrt(2 * R * 8))) + MIEX * exp(-z / 1.2) * sqrt(PI * R * 1.2 / 2) * (1 + erf_(u / sqrt(2 * R * 1.2)));
+  float a = -sqrt(2 * R * max(42 - z, 0.)), b = min(u, -a), du = (b - a) / 20; if (du > 0) for (int i = 0; i < 20; i++) { float s = a + du * (i + .5), h = z + s * s / (2 * R); o += (OZ * max(0., 1 - abs(h - 25) / 15) + DUST * dust(h)) * du; } return o;
+}
+void main() {
+  P = pc.b.p; P.pos = pc.pos; ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= pc.w || p.y >= pc.h) return; float a = (p.x + .5) / pc.w * TAU, h = RINGH * p.y / (pc.h - 1.); Limb q = limb(P.pos);
+  float al = asin((RE + h) / q.dist); vec3 d = q.c * cos(al) + (q.e1 * cos(a) + q.e2 * sin(a)) * sin(al), t0 = P.pos - d * dot(P.pos, d), n = normalize(t0); float S = sqrt(2 * RE * (100 - min(h, 99.))), ds = 2 * S / 200, c = dot(d, P.sun); vec3 T = vec3(1), L = vec3(0);
+  float pr = 3 / (16 * PI) * (1 + c * c), g = .80, pm = (1 - g * g) / (4 * PI * pow(1 + g * g - 2 * g * c, 1.5));
+  for (int i = 0; i < 200; i++) {
+    float s = -S + ds * (i + .5); vec3 x = t0 + d * s; float r = length(x), z = r - RE, dep = asin(clamp(-dot(x, P.sun) / r, -1., 1.)), da = dep, zp, u; for (int k = 0; k < 5; k++) { zp = r * cos(da) - RE; u = r * sin(da); da = mix(da, dep - bend(zp) * .5 * (1 + erf_(u / 320)), .7); }
+    vec3 air = airAt(z), sca = RAY * air.x + MIE * air.y + DUST * dust(z), X = RAY * air.x + MIEX * air.y + OZ * air.z + DUST * dust(z), Ts = exp(-X * ds); float w = max(u, 0.) * .0093 + .4, see = u > 0 ? smoothstep(2.5 - .5 * w, 2.5 + .5 * w, zp) / (1 + u * bend(zp) / 7.6) : 1.;
+    vec3 E = see > 0 ? see * exp(-chord(max(zp, 0.), u)) : vec3(0), dome = vec3(.30, .55, 1.) * .055 * exp(-sq(max(dep, 0.) / .075));      // dome: light that has been scattered before
+    vec3 J = E * (RAY * air.x * pr + (MIE * air.y + DUST * dust(z)) * pm) + dome * sca / (4 * PI) * PI; L += T * J * (1 - Ts) / max(X, vec3(1e-9)); T *= Ts; }
+  vec2 cl = cloudAt(foot(n, d, 40 / RE), 1); L *= mix(1., exp(-cl.x * .5), smoothstep(cl.y + 1.5, cl.y - 1., h));      // clouds that stand on the limb
+  imageStore(I2[pc.dst], p, vec4(L, 1));
+}

@@ -1,0 +1,11 @@
+#version 460
+// Mip levels of the light field, filtered 1-3-3-1 both ways: a 2x2 box would turn thin slanted fronts into strings of beads. The half plane
+// stands for a volume, so a texel counts with its distance from the axis; beyond the axis lies its own mirror image.
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform PC { int src, dst, level, w, h; } pc;
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= pc.w || p.y >= pc.h) return; vec4 s = vec4(0); const float K[4] = float[4](1, 3, 3, 1); ivec2 hi = textureSize(T2[pc.src], pc.level - 1) - 1; float ws = 0;
+  for (int j = 0; j < 4; j++) { int y = 2 * p.y - 1 + j; y = min(y < 0 ? -1 - y : y, hi.y); float w = K[j] * (float(y) + .5); vec4 r = vec4(0); for (int i = 0; i < 4; i++) r += K[i] * texelFetch(T2[pc.src], ivec2(clamp(2 * p.x - 1 + i, 0, hi.x), y), pc.level - 1); s += w * r; ws += 8 * w; }
+  imageStore(I2[pc.dst], p, s / ws);
+}

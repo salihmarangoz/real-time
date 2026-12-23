@@ -1,0 +1,17 @@
+#version 460
+// Convolution reverb for light, the shared half: what every tent of an impulse response is worth this frame, as a table
+// over age (optical distance to the source, detours included). A shading point multiplies its own response with one row
+// of it (echoAt in shade.glsl), so every point, also in mirrors, hears the echo at its own time.
+#include "scene.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { Wave wave; int dst; vec3 tint; } pc;       // tint: what one bounce does to the colour
+float node(int i) { return binEdge(max(float(i), 0.)); }
+void main() {
+  ivec2 c = ivec2(gl_GlobalInvocationID.xy); if (c.x >= IRL * 3 || c.y >= ECHO_ROWS) return; float u = float(c.y) * ECHO_MAX / float(ECHO_ROWS - 1); int ch = c.x % 3; vec4 r = vec4(0);
+  for (int k = 0; k < 4; k++) {
+    int i = c.x / 3 * 4 + k; float a = node(i - 1), b = node(i), d = node(i + 1), s = 0, area = .5 * (d - a);
+    for (int side = 0; side < 2; side++) { float x0 = side == 0 ? a : b, x1 = side == 0 ? b : d; if (x1 <= x0) continue; float F0 = waveF(pc.wave, u + x0)[ch]; const int K = 5; for (int j = 1; j <= K; j++) { float q = float(j) / K, F1 = waveF(pc.wave, u + mix(x0, x1, q))[ch], w = (float(j) - .5) / K; s += (F1 - F0) * (side == 0 ? w : 1 - w); F0 = F1; } }
+    r[k] = s / area * pow(pc.tint[ch], 1 + b / 10.6);
+  }
+  imageStore(I2[pc.dst], c, r);
+}

@@ -1,0 +1,6 @@
+#version 460
+// Before an edge pass with AA_SPREAD (aa.glsl): how many groups of 64 threads all rays of all listed pixels need
+#include "bindless.glsl"
+layout(local_size_x = 1) in;
+layout(push_constant, scalar) uniform PC { PU list; int w, h, most; float budget; } pc;
+void main() { uint n = pc.list.v[3]; int more = clamp(int(pc.budget * float(pc.w) * float(pc.h) / float(max(pc.list.v[3], 1u))), 3, pc.most); uint fit = 64 / more; pc.list.v[0] = (n + fit - 1) / fit; }

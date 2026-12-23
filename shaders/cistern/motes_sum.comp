@@ -1,0 +1,9 @@
+#version 460
+// The points come in any order, and with rounded numbers a sum depends on it: a picture would never come out the same twice. So they are added up in fixed point, on a fine scale and, for what
+// burns that out, their brightness on a coarse one; then all of it goes into the picture at once.
+#include "motes.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (any(greaterThanEqual(p, imageSize(I2[A.picture])))) return; vec4 s = texelFetch(T2[A.sum], p, 0); if (s == vec4(0)) return;
+  vec3 c = s.rgb * FINE; if (max(s.r, max(s.g, s.b)) >= 1) c *= max(s.a * COARSE / lum(c), 1.); imageStore(I2[A.picture], p, imageLoad(I2[A.picture], p) + vec4(c / A.b.p.exposure, 0));
+}

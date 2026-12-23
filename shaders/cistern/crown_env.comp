@@ -1,0 +1,14 @@
+#version 460
+// The hall as the crown sees it, a map of the upper hemisphere (gobo.glsl): everything at the crown's own time, so what a wall
+// shows left it as long ago as its light needs to get here.
+#define CARVED false
+#include "scene.glsl"
+#include "shade.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { ParamBuf b; int dst, n, rays; } pc;                              // rays: per texel; many while the hall stands still in time, for the drop of 52 is a magnifying glass
+void main() {
+  ivec2 c = ivec2(gl_GlobalInvocationID.xy); if (any(greaterThanEqual(c, ivec2(pc.n)))) return; P = pc.b.p; vec3 sum = vec3(0), o = vec3(0, .02, 0); bool late = P.lens.x <= 0;          // not from 32 to 40: there the splash is seen beside the hall, and both must beat together
+  for (int i = 0; i < pc.rays; i++) { vec2 u = fract(vec2(.5) + float(i) * vec2(.7548777, .5698403)); vec3 d = hemiD((vec2(c) + u) / pc.n), L = vec3(0); pxAngle = sqrt(hemiO(d)) / pc.n;
+    Hit h = trace(o, d, .3, 250., 1u); if (h.kind == HALL) L = shade(h, o + d * h.t, d, late ? h.t : 0., h.t * pxAngle); sum += min(L + fog(o, d, h.t, 0, late, 16, .5), vec3(400)); }
+  imageStore(I2[pc.dst], c, vec4(sum / pc.rays, 1));
+}

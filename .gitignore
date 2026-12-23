@@ -1,0 +1,9 @@
+assets/
+out/
+build/
+build-win/
+work/
+__pycache__/
+*.o
+music/
+*.part

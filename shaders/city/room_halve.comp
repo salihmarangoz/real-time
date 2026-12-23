@@ -1,0 +1,6 @@
+#version 460
+// The next level of the map of planes: half as many planes, each the mean of two
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { int src, dst; } pc;
+void main() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); imageStore(I2[pc.dst], p, .5 * (texelFetch(T2[pc.src], ivec2(p.x * 2, p.y), 0) + texelFetch(T2[pc.src], ivec2(p.x * 2 + 1, p.y), 0))); }

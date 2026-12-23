@@ -1,0 +1,11 @@
+#version 460
+// Once while loading: which houses does a shot see, from which sides, and how large? seen[number << 3 | side]: sixteenths of a pixel per metre
+#include "scene.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant, scalar) uniform PC { vec3 pos, fwd, right, up; float tx, ty, px; int tlas; TileBuf tiles; PU seen; int w, h; } pc;
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= pc.w || p.y >= pc.h) return;
+  for (int i = 0; i < 2; i++) { vec2 q = (vec2(p) + .25 + .5 * float(i)) / vec2(pc.w, pc.h) * 2 - 1; rayQueryEXT r; rayQueryInitializeEXT(r, AS[pc.tlas], gl_RayFlagsOpaqueEXT, 1, pc.pos, .05, normalize(pc.fwd + pc.right * q.x * pc.tx - pc.up * q.y * pc.ty), 6000.); rayQueryProceedEXT(r); if (rayQueryGetIntersectionTypeEXT(r, true) == gl_RayQueryCommittedIntersectionNoneEXT) continue;
+    Tile T = pc.tiles.t[rayQueryGetIntersectionInstanceCustomIndexEXT(r, true)]; uint k = rayQueryGetIntersectionPrimitiveIndexEXT(r, true), id = T.id.v[k], num = id >> 4; if ((id & 15u) > T_FLAT || num == 0u || num >= 900000u) continue; vec3 n = unpackN(T.nrm.v[T.idx.v[k].x]);
+    atomicMax(pc.seen.v[num << 3 | (abs(n.y) > .99 ? 0u : uint(int(floor(atan(n.z, n.x) / PI * 4 + 8.5)) & 7))], uint(pc.px / max(rayQueryGetIntersectionTEXT(r, true), 1.) * 16)); }
+}

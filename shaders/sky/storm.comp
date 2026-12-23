@@ -1,0 +1,50 @@
+#version 460
+// The storm as a signed distance to its surface, in metres. mode 0: the body, from a simulation, made fatter, with
+// the deck that closes the sky over the city. Modes 1..: one octave of billows each, pushed out along the normal of the
+// surface that the octave before has left: heads on heads, as convection grows them. Last mode: the base, flat with hanging lobes.
+#include "bindless.glsl"
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in;
+layout(push_constant, scalar) uniform PC { int src, dst, y0, mode; ivec3 n; vec3 lo; float cell, size, amp; } pc;
+const float BASE = 1281;
+float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.) / k; return min(a, b) - h * h * k * .25; }
+float smax(float a, float b, float k) { return -smin(-a, -b, k); }
+float heads(vec3 p) { ivec3 i = ivec3(floor(p)); vec3 f = p - vec3(i); float d = 9; for (int k = 0; k < 27; k++) { ivec3 o = ivec3(k % 3, k / 3 % 3, k / 9) - 1; vec3 q = vec3(o) + .1 + .8 * hash3(i + o) - f; d = min(d, dot(q, q)); } return 1 - min(d, 1.); }      // 1 on the crown of a billow, 0 in the creases
+vec3 swirl(vec3 p, int oct) { return vec3(fbm(p, oct), fbm(p + 31.7, oct), fbm(p + 67.3, oct)) - .47; }
+// The canyon of bars 81 to 86: a corridor along x. Its buttresses, stacks of heads, stand 320 m apart, left and right in turn: a flash
+// at one end lights one of them per 16th note. x: distance to the massif it is cut from, y: distance to the air inside, positive there
+const vec3 CAN = vec3(-2300, 2150, -3300);                   // west end of its floor
+float bend(float x) { return 170 * sin(x / 1050) + 60 * sin(x / 390 + 1.); }
+float wide(float h) { return 560 + h * .15; }
+vec2 canyon(vec3 p) {
+  vec3 q = p - CAN; float side = q.z - bend(q.x), h = q.y; float air = min(wide(h) - abs(side), h + 90 * sin(q.x / 210) * cos(q.z / 160)); air = min(air, min(q.x + 900, 5200 - q.x) * .7); air = min(air, 4900 + 500 * sin(q.x / 1100) - h);
+  float top = 4300 + 700 * sin(q.x / 1300 + 1.) + 500 * sin(q.z / 700), body = max(smax(abs(side) - 2100 - 300 * sin(q.x / 800), abs(q.x - 2150) - 3500, 1300), max(-q.y - 700, q.y - top)); return vec2(body, air);
+}
+float stacks(vec3 p) {                                       // the buttresses, distance to them
+  vec3 q = p - CAN; float d = 1e9; if (q.x < -900 || q.x > 5600 || q.y < -400) return d; int s0 = q.z > bend(q.x) ? 1 : 0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { ivec3 id = ivec3(int(round(q.x / 640 - .5 * s0)) + j, int(floor(q.y / 330)) + i, s0); if (id.y < -1 || id.y > 11) continue; vec3 r = hash3(id + 40); float R = 230 + 150 * r.x * r.x + 12 * float(id.y), y = (float(id.y) + .5) * 330 + 120 * (r.y - .5), x = (float(id.x) + .5 * s0) * 640 + 110 * (r.z - .5);
+    vec3 c = vec3(x, y, bend(x) + (s0 == 1 ? 1 : -1) * (wide(y) - 30 + 130 * (hash3(id + 90).x - .5))); d = smin(d, length((q - c) * vec3(1, 1.15, 1)) - R, 70); } return d;
+}
+// A hole in the deck below the canyon, for a look down at the city: distance to its axis, which slants from the canyon's floor towards the old town
+const vec3 GAP = vec3(600, 2600, -3000), GAPD = normalize(vec3(-120, -1500, 720));
+float gap(vec3 p) { vec3 q = p - GAP; float t = dot(q, GAPD); return max(length((q - GAPD * t) * vec3(.72, 1, 1)) - 520 - 800 * (fbm(p / 620. + 3., 3) - .47), -t - 500); }
+float at(vec3 p) { return tex3l(pc.src, CLAMP, (p - pc.lo) / (pc.cell * vec3(pc.n)), 0).x; }
+void main() {
+  ivec3 c = ivec3(gl_GlobalInvocationID) + ivec3(0, pc.y0, 0); if (any(greaterThanEqual(c, pc.n))) return; vec3 p = pc.lo + (vec3(c) + .5) * pc.cell; float d;
+  if (pc.mode == 0) {
+    d = at(p + swirl(p / 1400, 3) * 420) - 260 * smoothstep(9500., 7000., p.y); float r = length(p.xz), rim = max(abs(p.x), abs(p.z)) - 11700;
+    if (rim > -2300) d = smax(d, rim + 700 * (fbm(p / 2300., 4) - .47), 900);      // the simulation is periodic: it ends before its own copy begins
+    if (p.y < 4300) { float thick = 380 + 1000 * (fbm(vec3(p.x, 0, p.z) / 2100., 4) - .35); d = smin(d, max(abs(p.y - BASE - thick) - thick, (r - 8200 - 2600 * (fbm(vec3(p.x, 70, p.z) / 2600., 3) - .47)) * .6), 380); } else d = min(d, p.y - 3700);
+    vec3 b = abs(p - vec3(-150, 4550, -3300)) - vec3(4200, 3800, 3330);      // the canyon and all that belongs to it; outside, a safe distance will do
+    if (max(b.x, max(b.y, b.z)) < 0) { vec2 cy = canyon(p + swirl(p / 600, 2) * 110); d = smin(d, cy.x, 500); d = smax(d, cy.y, 120); d = smin(d, stacks(p + swirl(p / 450, 2) * 90), 90); d = smax(d, -gap(p + swirl(p / 500, 3) * 260), 120); } else d = min(d, length(max(b, 0.)) + 600);
+  } else if (pc.mode < 9) {
+    d = texelFetch(T3[pc.src], c, 0).x; float A = pc.amp;
+    if (abs(d) < 3 * A) { float e = pc.cell * 1.2; vec3 g = vec3(at(p + vec3(e, 0, 0)) - at(p - vec3(e, 0, 0)), at(p + vec3(0, e, 0)) - at(p - vec3(0, e, 0)), at(p + vec3(0, 0, e)) - at(p - vec3(0, 0, e))); g /= max(length(g), 1e-3);
+      vec3 q = p - g * d * .9; float calm = fbm(q / (pc.size * 5) + 9.1, 2), up = smoothstep(9500., 11000., p.y); A *= pc.size > 900 ? mix(.3, 1., smoothstep(-200., 900., canyon(p).x)) : 1.; float under = smoothstep(4500., 6500., p.y) * smoothstep(-.35, -.75, g.y);      // the anvil's belly: no billows, but mammatus, pouches that hang
+      A *= mix(.55, 1.15, smoothstep(-.7, .05, g.y)) * mix(.55, 1.35, smoothstep(.3, .62, calm)) * mix(1., 1.25, up * smoothstep(-.1, .5, g.y)) * (1 - .85 * under); d -= A * (heads(q / pc.size + swirl(q / pc.size * .8, 2) * .7) - .5);
+      if (pc.mode == 2) { vec2 m = q.xz / 620 + swirl(vec3(q.x, 0, q.z) / 1500, 2).xz * 1.3; d -= under * 260 * (heads(vec3(m.x, q.y / 2500, m.y)) * mix(.5, 1.2, smoothstep(.35, .6, calm)) - .35); } }
+  } else {
+    d = texelFetch(T3[pc.src], c, 0).x; vec3 g = vec3(p.x, p.y * .35, p.z) + swirl(vec3(p.x, 0, p.z) / 700, 2) * 300; float lobes = heads(g / 640) * .6 + heads(g / 310 + 5.) * .28 + heads(g / 150 + 9.) * .12;
+    d = smax(d, BASE - 30 - 150 * (lobes - .45) - p.y, 60);
+  }
+  imageStore(I3[pc.dst], c, vec4(d));
+}

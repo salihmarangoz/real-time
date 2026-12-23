@@ -1,0 +1,5 @@
+#version 460
+#define RAIN
+#define AA_MORE 4
+#define EDGE
+#include "main.glsl"

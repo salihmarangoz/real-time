@@ -1,0 +1,11 @@
+#version 460
+// The convolution: impulse response of every cell times this frame's weights -> scattered light in the cloud round one stroke
+#include "bindless.glsl"
+#include "sky/transport.glsl"
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(push_constant, scalar) uniform PC { int response, arrive, echo, dst; ivec3 n; } pc;
+void main() {
+  ivec3 c = ivec3(gl_GlobalInvocationID); if (any(greaterThanEqual(c, pc.n))) return; float v = (texelFetch(T3[pc.arrive], c, 0).x * float(ECHO_ROWS - 1) / ECHO_MAX + .5) / float(ECHO_ROWS); vec3 s = vec3(0);
+  if (v < 1) for (int l = 0; l < 4; l++) { vec4 h = texelFetch(T3[pc.response], ivec3(c.xy, c.z + l * pc.n.z), 0); for (int k = 0; k < 3; k++) s[k] += dot(h, tex2l(pc.echo, CLAMP, vec2((float(l * 3 + k) + .5) / 12., v), 0)); }
+  imageStore(I3[pc.dst], c, vec4(s, 1));
+}
