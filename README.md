@@ -71,6 +71,22 @@ Both with Ubuntu 26.04 and NVIDIA driver 595, at 1920 x 1080. At 60 frames per s
 | RTX 5080 | 5.0 ms | 10.5 ms | 13.7 ms |
 | RTX 3080 Laptop | 19 ms | 37 ms | 53 ms |
 
+## What is real time and what isn't
+
+**Live, for every frame:** the camera, where the light has got to and how late it arrives, reflections, refraction and shadows, the lightning, the light inside the
+tear and the drops. The film contains no prepared video.
+
+**Computed beforehand**, about half of the data you download:
+
+- the water: two splashes, simulated for an hour and a half on an RTX 5080. Their shapes are stored; how they look is computed live
+- part of the light: how a splash bends the light of the lamp in it, what bounces through the cistern and the dark room, the light on the satellites
+- the shape of the storm cloud
+- the music
+
+**The other half** is models, textures and real data: the map of Istanbul, the surfaces of the Earth and the Moon, the stars, the scan of Medusa.
+
+None of it is a finished picture: with the camera in another place, the same data would give another one.
+
 ## Credits and licence
 
 Code, pictures and music: Opus 5.6. Visual check: Astra 6.3. Supervisor: Salih Marangoz.
