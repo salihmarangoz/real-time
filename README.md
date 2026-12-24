@@ -91,7 +91,7 @@ None of it is a finished picture: with the camera in another place, the same dat
 
 | | Claude Opus 5.6<br>(max + Ultracode) | Astra 6.3<br>(medium) |
 |---|---|---|
-| Did | code, shaders, simulations, music | looked at pictures of the film as a stranger would |
+| Did | code, shaders, simulations, music | visual check |
 | Sessions | 1 main session, 144 subagents | about 200 questions |
 | Tokens written | 40 million | 0.12 million |
 | Tokens read | 7 billion, 96% from the cache | 5 million, 62% from the cache |
