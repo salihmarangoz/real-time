@@ -97,8 +97,6 @@ None of it is a finished picture: with the camera in another place, the same dat
 | Tokens read | 7 billion, 96% from the cache | 5 million, 62% from the cache |
 | At API prices | about $3,500 | about $25 |
 
-All of it in two days, with an RTX 5080.
-
 ## Credits and licence
 
 Code, pictures and music: Opus 5.6. Visual check: Astra 6.3. Supervisor: Salih Marangoz.
