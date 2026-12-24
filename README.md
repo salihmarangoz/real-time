@@ -89,7 +89,7 @@ None of it is a finished picture: with the camera in another place, the same dat
 
 ## Made with
 
-| | Claude Opus 5.6<br>(mostly max effort, Ultracode) | Astra 6.3<br>(medium effort) |
+| | Claude Opus 5.6<br>(max + Ultracode) | Astra 6.3<br>(medium) |
 |---|---|---|
 | Did | code, shaders, simulations, music | looked at pictures of the film as a stranger would |
 | Sessions | 1 main session, 144 subagents | about 200 questions |
