@@ -87,6 +87,19 @@ tear and the drops. The film contains no prepared video.
 
 None of it is a finished picture: with the camera in another place, the same data would give another one.
 
+## Made with
+
+| | Claude Opus 5.6 | Astra 6.3 |
+|---|---|---|
+| Did | code, shaders, simulations, music | looked at pictures of the film as a stranger would |
+| Ran in | Claude Code, mostly at max effort with Ultracode | Codex |
+| Sessions | 1 main session, 144 subagents | about 200 questions |
+| Tokens written | 40 million | 0.12 million |
+| Tokens read | 7 billion, 96% from the cache | 5 million, 62% from the cache |
+| At API prices | about $3,500 | about $25 |
+
+All of it in two days, with an RTX 5080.
+
 ## Credits and licence
 
 Code, pictures and music: Opus 5.6. Visual check: Astra 6.3. Supervisor: Salih Marangoz.
