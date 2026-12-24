@@ -89,10 +89,9 @@ None of it is a finished picture: with the camera in another place, the same dat
 
 ## Made with
 
-| | Claude Opus 5.6 | Astra 6.3 |
+| | Claude Opus 5.6<br>(mostly max effort, Ultracode) | Astra 6.3<br>(medium effort) |
 |---|---|---|
 | Did | code, shaders, simulations, music | looked at pictures of the film as a stranger would |
-| Ran in | Claude Code, mostly at max effort with Ultracode | Codex |
 | Sessions | 1 main session, 144 subagents | about 200 questions |
 | Tokens written | 40 million | 0.12 million |
 | Tokens read | 7 billion, 96% from the cache | 5 million, 62% from the cache |
