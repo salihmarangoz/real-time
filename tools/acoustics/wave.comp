@@ -1,0 +1,13 @@
+#version 460
+// Low frequencies: one time step of the wave equation on the hall's cells (leapfrog, 7 points), walls with a small real admittance.
+#include "bindless.glsl"
+layout(local_size_x = 64, local_size_y = 4) in;
+layout(buffer_reference, scalar, buffer_reference_align = 1) readonly buffer Bytes { uint8_t v[]; };
+layout(push_constant, scalar) uniform PC { PF p, q; Bytes cells; uvec3 n; float l2, brick, stone, water; } pc;   // p: now; q: one step ago, becomes the next; cells: bits 0-5 open neighbours, bit 6 stone, bit 7 open end
+void main() {
+  uvec3 c = gl_GlobalInvocationID; if (c.x >= pc.n.x || c.y >= pc.n.y || c.z >= pc.n.z) return; uint sy = pc.n.x, sz = sy * pc.n.y, i = c.x + sy * c.y + sz * c.z, m = uint(pc.cells.v[i]); if (m == 0) return; float p = pc.p.v[i];
+  if (m == 63u) { pc.q.v[i] = (2 - 6 * pc.l2) * p + pc.l2 * (pc.p.v[i - 1] + pc.p.v[i + 1] + pc.p.v[i - sy] + pc.p.v[i + sy] + pc.p.v[i - sz] + pc.p.v[i + sz]) - pc.q.v[i]; return; }
+  float s = 0; if ((m & 1u) != 0) s += pc.p.v[i - 1]; if ((m & 2u) != 0) s += pc.p.v[i + 1]; if ((m & 4u) != 0) s += pc.p.v[i - sy]; if ((m & 8u) != 0) s += pc.p.v[i + sy]; if ((m & 16u) != 0) s += pc.p.v[i - sz]; if ((m & 32u) != 0) s += pc.p.v[i + sz];
+  int k = bitCount(m & 63u), w = c.y == 0 ? 1 : 0; float g = float(6 - k - w) * ((m & 128u) != 0 ? .5 * sqrt(pc.l2) : (m & 64u) != 0 ? pc.stone : pc.brick) + float(w) * pc.water;
+  pc.q.v[i] = ((2 - float(k) * pc.l2) * p + pc.l2 * s - (1 - g) * pc.q.v[i]) / (1 + g);
+}

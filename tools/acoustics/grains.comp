@@ -1,0 +1,42 @@
+#version 460
+// Everything that isn't an exact early reflection, for one octave band: millions of paths from the listener through the hall. Each diffuse bounce
+// is connected to the source and to its image in the water; a path that comes by the source after a mirror bounce is caught by a disc around it.
+// Each arrival is written as one grain with a random sign, at its own sample and with its own gain in each ear: noise whose level, echo density
+// and correlation between the ears are the hall's.
+#include "hall.glsl"
+layout(local_size_x = 64) in;
+layout(push_constant, scalar) uniform PC { Setup S; PF press, energy; uint seed, write; } pc;       // press[group][ear][sample], energy[group][kind][bin]
+
+float gain[2], shift[2];
+void arrive(uint group, float len, float e, float sgn, uint kind) {         // kind 0: after a diffuse bounce, 1: after a mirror bounce, 2: is in paths.comp
+  Setup S = pc.S; e *= exp(-S.air * len); float both = 0;
+  for (int i = 0; i < 2; i++) { float w = e * gain[i] * gain[i]; both += w; uint n = uint((len + shift[i]) * S.perM + .5); if (kind < 2 && pc.write != 0 && n < S.samples) atomicAdd(pc.press.v[(group * 2 + i) * S.samples + n], sgn * sqrt(w)); }
+  uint b = uint(len * S.binPerM); if (b < S.bins) atomicAdd(pc.energy.v[(group * 3 + kind) * S.bins + b], both);
+}
+float lit(vec3 n, vec3 l) { return max(dot(n, l), 0.) / pow(dot(l, l), 1.5); }     // cosine over distance squared
+void main() {
+  Setup S = pc.S; seed(uvec3(gl_GlobalInvocationID.x, pc.seed, 4711));
+  float z = 2 * rnd() - 1, ph = TAU * rnd(), q = sqrt(max(0., 1 - z * z)); vec3 d = vec3(q * cos(ph), z, q * sin(ph)), o = S.C; Tube u = tube(d);
+  for (int i = 0; i < 2; i++) { gain[i] = .5 + .5 * dot(d, S.axis[i]); shift[i] = -dot(d, S.off[i]); }        // cardioid; the ear nearer to the arriving sound hears it earlier
+  float L = 0, thr = 1; bool mir = true, pure = true; const float disc2 = sq(S.disc);
+  for (uint n = 0; L < S.maxLen && n < 1500 && thr > 1e-9; n++) {          // n: a ray can get stuck in a crevice
+    vec3 o0 = o, d0 = d; Hit h; bool wet, ok = flight(S, o, d, h, wet); float len = ok ? h.t : 1e3;
+    if (mir && n > 0) for (uint j = 0; j < S.nSrc; j++) {
+      Src s = S.src.s[j]; float sgn = rnd() < .5 ? -1. : 1.;
+      for (int m = 0; m < 2; m++, s.p.y = -s.p.y) {
+        float t = dot(s.p - o0, d0); if (t <= s.near || t >= len) continue; vec3 x = o0 + d0 * t - s.p; bool list = pure && n <= S.specN && L + t < S.specLen; float r2 = list ? disc2 : 16 * disc2; if (dot(x, x) > r2) continue;      // a small disc where the path may be in paths.comp's list, a wide one makes smoother noise
+        float w = 1 / (PI * r2); if (s.near > 0) { if (dot(x, s.n) <= 0 || dot(d0, s.n) >= 0) continue; w *= 2; }        // only the half of the disc in front of the surface
+        arrive(s.group, L + t, thr * w * (m == 0 ? 1 : 1 - S.alpha[3]), sgn, list && abs(detAt(u, d0, t)) < S.detMax ? 2 : 1);
+      }
+    }
+    if (!ok) break;                                                         // out through the well
+    if (wet) thr *= 1 - S.alpha[3]; L += len; vec3 x = o + d * len + h.ng * EPS; uint m = h.mat; float ct = max(-dot(d, h.n), 1e-3), sc = 1 - (1 - S.s0[m]) * exp(-sq(2 * S.k * S.sigma[m] * ct)); thr *= 1 - S.alpha[m];
+    Src s; vec2 v = vec2(0); float sum = 0;                                 // towards one source and its image in the water, drawn by their share of the sound
+    for (uint j = 0; j < S.nSrc; j++) { Src a = S.src.s[j]; vec3 l = a.p - x; if (dot(l, h.ng) <= 0 || dot(l, a.n) > 0 || dot(l, l) <= a.near * a.near) continue;
+      vec2 c = vec2(lit(h.n, l), lit(h.n, vec3(l.x, -a.p.y - x.y, l.z)) * (1 - S.alpha[3])); float w = c.x + c.y; sum += w; if (rnd() * sum < w) { s = a; v = c; } }
+    if (sum > 0) { vec3 l = s.p - x; float r = length(l); if (!blocked(S, x, l / r, r - .005)) {
+      float e = thr * sc / PI * sum / (v.x + v.y), sgn = rnd() < .5 ? -1. : 1.; arrive(s.group, L + r, e * v.x, sgn, 0); arrive(s.group, L + length(vec3(l.x, -s.p.y - x.y, l.z)), e * v.y, sgn, 0); } }
+    if (rnd() < sc) { d = cosDir(h.n, rnd2()); mir = pure = false; } else { if (pure) bounce(h, d, wet, u); d = reflect(d, h.n); mir = true; }
+    if (dot(d, h.ng) <= 0) d = reflect(d, h.ng); o = x;
+  }
+}

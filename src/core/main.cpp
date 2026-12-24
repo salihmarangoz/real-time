@@ -39,9 +39,9 @@ static void whole() {
 }
 bool loadRtm(const std::string& path, Mesh& m) {
   std::vector<u8> d; if (!readFile(path, d) || d.size() < 16 || memcmp(d.data(), "RTM1", 4)) { fprintf(stderr, "mesh missing: %s\n", path.c_str()); return false; }
-  u32 v, t, f; memcpy(&v, &d[4], 4); memcpy(&t, &d[8], 4); memcpy(&f, &d[12], 4); const u8* p = &d[16];
-  auto take = [&](auto& a, size_t n) { a.resize(n); size_t b = n * sizeof(a[0]); if (p + b > d.data() + d.size()) { fprintf(stderr, "mesh cut short: %s\n", path.c_str()); return; } memcpy(a.data(), p, b); p += b; };
-  take(m.p, v); if (f & 1) take(m.n, v); if (f & 2) take(m.uv, v); take(m.idx, size_t(t) * 3); if (f & 4) take(m.id, t); return true;
+  u32 v, t, f; memcpy(&v, &d[4], 4); memcpy(&t, &d[8], 4); memcpy(&f, &d[12], 4); const u8* p = &d[16]; bool ok = true;
+  auto take = [&](auto& a, size_t n) { a.resize(n); size_t b = n * sizeof(a[0]); if (p + b > d.data() + d.size()) { fprintf(stderr, "mesh cut short: %s\n", path.c_str()); ok = false; return; } memcpy(a.data(), p, b); p += b; };
+  take(m.p, v); if (f & 1) take(m.n, v); if (f & 2) take(m.uv, v); take(m.idx, size_t(t) * 3); if (f & 4) take(m.id, t); return ok;
 }
 
 // ------------------------------------------------------------------ timeline

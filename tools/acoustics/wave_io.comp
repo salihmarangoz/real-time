@@ -1,0 +1,13 @@
+#version 460
+// Between two steps: the sources push, the probes listen.
+#include "bindless.glsl"
+layout(local_size_x = 64) in;
+struct Push { uint cell; float a, b; }; struct Probe { uint cell[8]; float w[8]; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer PushBuf { Push v[]; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) readonly buffer ProbeBuf { Probe v[]; };
+layout(push_constant, scalar) uniform PC { PF q; PushBuf push; ProbeBuf probe; PF signal, rec; uint nPush, nProbe, step; } pc;       // signal: two values per step
+void main() {
+  uint k = gl_GlobalInvocationID.x;
+  if (k < pc.nProbe) { float s = 0; for (int j = 0; j < 8; j++) s += pc.probe.v[k].w[j] * pc.q.v[pc.probe.v[k].cell[j]]; pc.rec.v[pc.step * pc.nProbe + k] = s; }
+  if (k < pc.nPush) { Push u = pc.push.v[k]; pc.q.v[u.cell] += u.a * pc.signal.v[pc.step * 2] + u.b * pc.signal.v[pc.step * 2 + 1]; }
+}

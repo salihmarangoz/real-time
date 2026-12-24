@@ -38,8 +38,8 @@ streets, trees, lamps, cars, the map of their light) and for `assets/space/earth
   on the Moon.
 - **Fonts:** IBM Plex Mono and Sans, © IBM Corp., SIL Open Font License 1.1 (`third_party/fonts/OFL.txt`).
 - **Code:** meshoptimizer by Arseny Kapoulkine (MIT, `third_party/meshoptimizer/LICENSE.md`); the film curve AgX by Troy Sobotka, in the fit of Benjamin
-  Wrensch (MIT, `third_party/agx/LICENSE.md`); stb_image, stb_image_write and stb_truetype by Sean Barrett (public domain); SDL3 (zlib; the system's
-  library, not in the package); glslang to compile the shaders.
+  Wrensch (MIT, `third_party/agx/LICENSE.md`); stb_image, stb_image_write and stb_truetype by Sean Barrett (public domain); SDL3 (zlib; in the package
+  for Windows with its licence, `third_party/SDL3/LICENSE.txt`; on Linux the system's library); glslang to compile the shaders.
 
 The satellites and telescopes are modelled after public photographs and drawings, most of them NASA's; `assets/craft/*.json` in the release lists them. None of
 their makers or operators has to do with this film.

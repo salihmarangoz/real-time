@@ -1,0 +1,17 @@
+{
+ "Hagia Sophia from 60 m above the cistern": {"eye": [-12, 95, 25], "at": [178, 58, -18], "hfov": 62},
+ "Hagia Sophia, from the street": {"eye": [10, 38.2, 40], "at": [170, 62, -18], "hfov": 55},
+ "Sultanahmet Mosque over its garden": {"eye": [-190, 85, 190], "at": [-85, 58, 340], "hfov": 60},
+ "over the roofs to Hagia Sophia": {"eye": [-430, 78, -60], "at": [178, 58, -18], "hfov": 50},
+ "Sueleymaniye over the Golden Horn": {"eye": [-1010, 120, -690], "at": [-1165, 82, -860], "hfov": 60},
+ "Eminoenue, New Mosque and Galata": {"eye": [-620, 130, -640], "at": [-420, 30, -1300], "hfov": 60},
+ "Galata from the quay": {"eye": [-700, 25, -1350], "at": [-330, 78, -1916], "hfov": 33},
+ "Golden Horn, bridges and Galata": {"eye": [-1620, 78, -2270], "at": [-1040, -50, -1719], "hfov": 65},
+ "skyline from the water": {"eye": [900, 9, -1750], "at": [-300, 75, -350], "hfov": 60},
+ "Maiden's Tower and the old town": {"eye": [2290, 14, -1440], "at": [1500, 40, -1130], "hfov": 60},
+ "over Sarayburnu towards the bridge": {"eye": [560, 230, -620], "at": [4300, 90, -4700], "hfov": 48},
+ "under the 15 July Martyrs Bridge": {"eye": [4400, 8, -4200], "at": [4850, 150, -4060], "hfov": 73},
+ "Hippodrome from above": {"eye": [-330, 210, 80], "at": [-120, 30, 330], "hfov": 61},
+ "Grand Bazaar from above": {"eye": [-834, 500, -259], "at": [-834, 0, -260], "hfov": 54},
+ "peninsula from 2.5 km": {"eye": [700, 2500, 2600], "at": [-900, 0, -900], "hfov": 55}
+}

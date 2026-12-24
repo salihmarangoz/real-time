@@ -1,6 +1,6 @@
 #version 460
 // One pass of a 2D FFT over an rgba16f/rgba32f image that holds two complex signals (xy, zw).
-// Radix-2 Stockham in shared memory; axis 0: rows, axis 1: columns.
+// Radix-2, bit reversal and then in place, in shared memory; axis 0: rows, axis 1: columns.
 #include "bindless.glsl"
 layout(local_size_x = 256) in;
 layout(push_constant) uniform PC { int src, dst, axis, n, inverse, lines; } pc;

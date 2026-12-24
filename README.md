@@ -2,8 +2,8 @@
 
 # REAL TIME
 
-**A film that your graphics card computes live.** A demoscene production, 3 minutes and 25 seconds long: every frame is ray traced while you watch. No footage, no
-video editing.
+**A film that your graphics card computes live.** A demoscene production, 3 minutes and 25 seconds long: every frame is computed while you watch, nearly all of it
+by ray tracing. No footage, no video editing.
 
 **[Watch the film](https://youtu.be/WR2WoEsL8gY)** (4K, 60 fps) · **[Watch it in VR](https://youtu.be/_a0_SgvPWes)** (VR180, 3D, 8K, 60 fps)
 
@@ -86,6 +86,9 @@ tear and the drops. The film contains no prepared video.
 **The other half** is models, textures and real data: the map of Istanbul, the surfaces of the Earth and the Moon, the stars, the scan of Medusa.
 
 None of it is a finished picture: with the camera in another place, the same data would give another one.
+
+The programs that made all of this are here, too: the simulations, the models, the maps and the echoes in [tools](tools/README.md), the music in
+[music/track](music/track/README.md).
 
 ## Made with
 

@@ -1,0 +1,44 @@
+#version 460
+// Exact early reflections: every path from the listener to a source that only meets mirrors. mode 0 sends a dense, even spray of rays with their
+// tubes and notes where a tube holds the source; mode 1 moves the launch direction of such a candidate (Newton) until the path hits the source.
+#include "hall.glsl"
+layout(local_size_x = 64) in;
+struct Cand { vec3 d; uint what; };                                         // what: source * 2 + (1: its image in the water), solid bounces << 16
+struct Path { vec3 d; float len, det, rough; uint src, solid, water, brick, caustics; float miss; };      // d: launch direction = where the sound comes from; rough: sum of (relief * cos)^2
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer CandBuf { uint n, pad[3]; Cand c[]; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer PathBuf { uint n, pad[3]; Path p[]; };
+layout(push_constant, scalar) uniform PC { Setup S; CandBuf cand; PathBuf path; uint mode, first, count, maxCand, maxPath; float near; } pc;
+
+vec2 correction(Tube u, vec3 d, float t, vec3 miss, out float det) {        // change of the two launch angles that takes the miss away
+  vec3 a = u.A1 + u.B1 * t, b = u.A2 + u.B2 * t; det = dot(cross(a, b), d); return -vec2(dot(cross(miss, b), d), dot(cross(a, miss), d)) / det;
+}
+uint roots(Tube u, vec3 d, float t) {                                       // caustics between 0 and t
+  float a = dot(cross(u.B1, u.B2), d), b = dot(cross(u.A1, u.B2) + cross(u.B1, u.A2), d), c = dot(cross(u.A1, u.A2), d), D = b * b - 4 * a * c; if (D <= 0) return 0;
+  float q = -.5 * (b + (b < 0 ? -1 : 1) * sqrt(D)), r1 = q / a, r2 = c / q; return uint(r1 > 0 && r1 < t) + uint(r2 > 0 && r2 < t);
+}
+void main() {
+  Setup S = pc.S; uint k = pc.first + gl_GlobalInvocationID.x; if (k >= pc.count) return;
+  if (pc.mode == 0) {
+    float z = 1 - (2 * float(k) + 1) / float(pc.count), ph = TAU * (float(k * 2654435769u) / 4294967296.), q = sqrt(max(0., 1 - z * z)); vec3 d1 = vec3(q * cos(ph), z, q * sin(ph)), d = d1, o = S.C; Tube u = tube(d); float L = 0;
+    for (uint n = 0; n <= S.specN && L < S.specLen; n++) {
+      vec3 o0 = o, d0 = d; Hit h; bool wet, ok = flight(S, o, d, h, wet); float len = ok ? h.t + .05 : 1e3;
+      for (uint j = 0; j < S.nSrc * 2; j++) { Src s = S.src.s[j >> 1]; if ((j & 1) != 0) s.p.y = -s.p.y; float t = dot(s.p - o0, d0), det; if (t <= (n > 0 ? s.near : 0) || t > len || L + t > S.specLen) continue;
+        vec2 c = correction(u, d0, t, o0 + d0 * t - s.p, det); if (dot(c, c) > sq(pc.near) || abs(det) > 2 * S.detMax) continue; uint i = atomicAdd(pc.cand.n, 1); if (i < pc.maxCand) pc.cand.c[i] = Cand(d1, j | n << 16); }
+      if (!ok) break; L += h.t; bounce(h, d, wet, u); vec3 x = o + d * h.t; d = reflect(d, h.n); if (dot(d, h.ng) <= 0) break; o = x + h.ng * EPS;
+    }
+    return;
+  }
+  Cand c = pc.cand.c[k]; uint j = c.what & 65535u, solid = c.what >> 16; Src s = S.src.s[j >> 1]; if ((j & 1) != 0) s.p.y = -s.p.y; vec3 d1 = c.d; float last = 1e9, relax = 1;
+  for (int it = 0; it < 32; it++) {
+    vec3 d = d1, o = S.C; Tube u = tube(d); float L = 0; Path p; p.rough = 0; p.src = j; p.solid = solid; p.water = j & 1; p.brick = 0; p.caustics = 0; bool ok = true;
+    for (uint n = 0; n < solid && ok; n++) { Tube u0 = u; vec3 d0 = d; Hit h; bool wet; ok = flight(S, o, d, h, wet); if (!ok) break; p.caustics += roots(u0, d0, h.t); if (n == 0) p.caustics = 0; bounce(h, d, wet, u);
+      float ct = -dot(d, h.n); p.rough += sq(S.sigma[h.mat] * ct); p.water += uint(wet); p.brick += uint(h.mat < 2); L += h.t; vec3 x = o + d * h.t; d = reflect(d, h.n); ok = dot(d, h.ng) > 0; o = x + h.ng * EPS; }
+    if (!ok) return; float t = dot(s.p - o, d), det; vec3 miss = o + d * t - s.p; vec2 e = correction(u, d, t, miss, det); float m = length(miss), J = length(u.B1 * t + u.A1) + length(u.B2 * t + u.A2);
+    if (m < 2e-4 + 1e-5 * J && t > (solid > 0 ? s.near : 0)) {                // as close as 32 bits allow; the length is right to second order
+      vec3 o0 = o, d0 = d; Hit h; bool wet, hit = flight(S, o, d, h, wet); if (hit && h.t < t - .003) return; bool dip = d0.y < 0 && -o0.y / d0.y < t; if (dip != ((j & 1) != 0)) return; if (s.near > 0 && dot(d0, s.n) >= 0) return;
+      if (solid > 0) p.caustics += roots(u, d0, t); p.d = d1; p.len = L + t; p.det = det; p.miss = m; if (p.len > S.specLen || abs(det) > S.detMax) return; uint i = atomicAdd(pc.path.n, 1); if (i < pc.maxPath) pc.path.p[i] = p; return;
+    }
+    float l = length(e); relax = m > .5 * last ? max(relax * .5, .05) : min(relax * 1.5, 1.); last = m; if (!(l < 1)) return; e *= min(relax, .02 / max(l, 1e-12));      // on facets the slope can be wrong by 2: go half the way when it doesn't get better
+    mat3 b = basis(d1); d1 = normalize(d1 + b[0] * e.x + b[1] * e.y);
+  }
+}

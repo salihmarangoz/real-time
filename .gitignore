@@ -5,5 +5,5 @@ build-win/
 work/
 __pycache__/
 *.o
-music/
+music/out/
 *.part

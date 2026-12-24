@@ -1,0 +1,13 @@
+#version 460
+// The hall as cells for wave.comp: which neighbours of a cell are behind a surface. Bits 0-2: blocked towards +x, +y, +z; bits 3-5: by stone, not brick.
+#include "hall.glsl"
+layout(local_size_x = 64) in;
+layout(buffer_reference, scalar, buffer_reference_align = 1) buffer Bytes { uint8_t v[]; };
+layout(push_constant, scalar) uniform PC { Setup S; Bytes cells; uvec3 n; vec3 o; float dx; uint z; } pc;
+bool wall(vec3 p, vec3 d, out Hit h) { return closest(pc.S, p - d * 1e-4, 0, d, pc.dx + 2e-4, h); }        // links overlap a little, or a surface right at a cell's middle is missed from both sides
+void main() {
+  uvec3 c = uvec3(gl_GlobalInvocationID.xy, pc.z); if (c.x >= pc.n.x || c.y >= pc.n.y) return; vec3 p = pc.o + (vec3(c) + .5) * pc.dx; uint m = 0;
+  for (int a = 0; a < 3; a++) {                    // e: two more rays on both sides of the link, since the mesh has a hole of 8 mm at the crown of every vault
+    vec3 d = vec3(a == 0, a == 1, a == 2), e = (1 - d) * vec3(.011, .017, .007); Hit h; if (wall(p, d, h) || wall(p - e, d, h) || wall(p + e, d, h)) m |= 1u << a | uint(h.mat == 2) << (a + 3); }
+  pc.cells.v[c.x + pc.n.x * (c.y + pc.n.y * c.z)] = uint8_t(m);
+}
