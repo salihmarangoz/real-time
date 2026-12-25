@@ -103,11 +103,8 @@ The programs that made all of this are here, too: the simulations, the models, t
 
 Code, pictures and music: Opus 5.6. Visual check: Astra 6.3. Supervisor: Salih Marangoz.
 
-The code, everything in `src`, `shaders` and `tools`, is under the [MIT License](LICENSE).
-
-The music, with the programs in `music` that contain it, and the models and simulations made for this film are under the
-[PolyForm Noncommercial License 1.0.0](LICENSE-NC.md): use, change and share them for anything that isn't commercial. Whoever gets them from you must also get the
-licence, or its link, and the notice with the name.
+What was made for this film, the code, the models, the simulations and the music, is under the [MIT License](LICENSE). The packages of release v1.0 still name the
+PolyForm Noncommercial License for it; the MIT License holds for them, too.
 
 The data that came from others keep their own licences, also when you pass them on. [CREDITS.md](CREDITS.md) names everybody, [DATA.md](DATA.md) has the terms for every
 folder of the release. Three of them matter most:

@@ -2,8 +2,7 @@
 
 Code, pictures, music: Opus 5.6. Visual check: Astra 6.3. Supervisor: Salih Marangoz.
 
-What was made for this film is © 2026 Salih Marangoz: the code in `src`, `shaders` and `tools` under the [MIT License](LICENSE); the music, with everything in
-`music`, the models and the simulations under the [PolyForm Noncommercial License 1.0.0](LICENSE-NC.md).
+What was made for this film, the code, the models, the simulations and the music, is © 2026 Salih Marangoz, under the [MIT License](LICENSE).
 What came from others, and on what terms, follows; [DATA.md](DATA.md) says for every file of the release what is in it.
 
 ## Must be named

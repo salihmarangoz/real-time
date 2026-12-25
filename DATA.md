@@ -1,17 +1,17 @@
 # What lies in assets/, what it was made from, and on what terms
 
-This page lies in every folder of `assets/` of the release, too, as LICENSE.md. `CREDITS.md` names everybody. "PolyForm NC" is the licence of what was made
-for REAL TIME itself, © 2026 Salih Marangoz: the [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) (`LICENSE-NC.md`). All data come as they are: nobody named here answers for them or has approved of this film.
+This page lies in every folder of `assets/` of the release, too, as LICENSE.md. `CREDITS.md` names everybody. "MIT" is the licence of what was made
+for REAL TIME itself, © 2026 Salih Marangoz: the [MIT License](https://opensource.org/license/mit) (`LICENSE`). All data come as they are: nobody named here answers for them or has approved of this film.
 
 | Folder, files | Made from | Terms |
 |---|---|---|
 | `cistern/medusa_*` | "The Medusa Rondanini", scan by **Cosmo Wenman**, https://www.thingiverse.com/thing:196047. Modified: cut, broken, weathered, turned into the foot of a column | CC BY 4.0 |
 | `cistern/brick_* stone_* wall_*` | Poly Haven: church_bricks_03, medieval_red_brick, grey_plaster_02 | CC0 |
-| `cistern/`, the others | computed for this film | PolyForm NC |
+| `cistern/`, the others | computed for this film | MIT |
 | `city/`, `city_dev/` | © **OpenStreetMap contributors**, https://www.openstreetmap.org/copyright, and **Overture Maps Foundation**, https://overturemaps.org, with Microsoft ML Buildings: streets, buildings, coast, trees, lamps. More sources: below | **ODbL 1.0** |
-| `craft/`, `fluid/`, `sky/` | modelled and simulated for this film; the Moon that is mirrored in `craft/moonface.rgba16f` after the CGI Moon Kit, NASA's Scientific Visualization Studio | PolyForm NC |
+| `craft/`, `fluid/`, `sky/` | modelled and simulated for this film; the Moon that is mirrored in `craft/moonface.rgba16f` after the CGI Moon Kit, NASA's Scientific Visualization Studio | MIT |
 | `room/*.tex` | Poly Haven, in other colours; the names are in CREDITS.md | CC0 |
-| `room/`, the others | modelled for this film, with models by Poly Haven in them | PolyForm NC; CC0 |
+| `room/`, the others | modelled for this film, with models by Poly Haven in them | MIT; CC0 |
 | `space/cat_stars.bin` | The Hipparcos and Tycho Catalogues (ESA 1997, SP-1200) and Tycho-2. **Credit: ESA**. Modified: turned to the sky of that night, brightness and colour worked out anew | **CC BY-NC 3.0 IGO: not for commercial use** |
 | `space/cat_milky.rgba16f` | Deep Star Maps 2020, NASA/Goddard Space Flight Center Scientific Visualization Studio, made from Gaia DR2. **Credit: ESA/Gaia/DPAC**. Modified: made smaller | NASA's map is free; ESA gives Gaia's data under **CC BY-NC 3.0 IGO: not for commercial use** |
 | `space/cat_moon.rgba8` | CGI Moon Kit, NASA's Scientific Visualization Studio | free |
@@ -21,8 +21,8 @@ for REAL TIME itself, © 2026 Salih Marangoz: the [PolyForm Noncommercial Licens
 | `space/storm/` | a storm measured by VIIRS on NOAA-20 (NOAA), changed | free |
 | `space/moon_ground*`, `space/moon_ridge.rtm` | LOLA terrain (NASA PGDA, Barker et al. 2023, https://doi.org/10.3847/PSJ/acf3e1); Poly Haven (CC0); rocks: **NASA. These 3D reconstructed image data were produced at the Lunar Sample Laboratory Facility for Astromaterials 3D in NASA's Acquisition & Curation Office and were funded by NASA Planetary Data Archiving, Restoration, and Tools Program, Proposal No.: 15-PDART15_2-0041** | with this sentence |
 | `space/ephem.txt` | JPL's DE440 (NASA/JPL NAIF) | free |
-| `setup/` | a picture of the film | PolyForm NC |
-| `music/out/` | synthesised for this film | PolyForm NC |
+| `setup/` | a picture of the film | MIT |
+| `music/out/` | synthesised for this film | MIT |
 
 **ODbL 1.0.** `city/`, `city_dev/` and `space/earth/night_inner_lin.r16` are databases made from the data of OpenStreetMap, and are given to you under the Open Database
 License 1.0, https://opendatacommons.org/licenses/odbl/1-0/. Whoever passes them on, or something made from them, names the source and keeps this licence.
