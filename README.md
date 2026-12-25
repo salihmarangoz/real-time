@@ -23,8 +23,7 @@ goes through a tear, a splash, a thunderstorm and a dark room to the edge of spa
 
 ## Run it
 
-**On Windows 10 or 11.** The Windows version has played the whole film on the RTX 5080, but under Wine on Linux: on Windows itself, with such a card, you may be
-the first.
+**On Windows 10 or 11.** The Windows version has played the whole film on Windows with an RTX 5080.
 
 1. Download [real-time-program-windows.zip](https://github.com/salihmarangoz/real-time/releases/latest/download/real-time-program-windows.zip) (7 MB).
    Right-click it and choose *Extract All*.
