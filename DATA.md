@@ -1,7 +1,7 @@
 # What lies in assets/, what it was made from, and on what terms
 
 This page lies in every folder of `assets/` of the release, too, as LICENSE.md. `CREDITS.md` names everybody. "PolyForm NC" is the licence of what was made
-for REAL TIME itself, © 2026 Salih Marangoz: the [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) (`LICENSE`). All data come as they are: nobody named here answers for them or has approved of this film.
+for REAL TIME itself, © 2026 Salih Marangoz: the [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) (`LICENSE-NC.md`). All data come as they are: nobody named here answers for them or has approved of this film.
 
 | Folder, files | Made from | Terms |
 |---|---|---|
